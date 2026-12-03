@@ -133,7 +133,7 @@ export async function unitHistory(chunk: Chunk, unitKey: string, terms: string[]
   const changes: ArticleChange[] = [];
   let key = unitKey, text = start ?? "", hi = vs.length - 1;
   const probes = opts.probes ?? 7;
-  for (let n = 0; n < (opts.maxChanges ?? 3) && hi > 0; n++) {
+  for (let n = 0; n < (opts.maxChanges ?? 4) && hi > 0; n++) {
     // Invariant: version hi reads the same as `text`; find the earliest version in [lo, hi] that still does.
     let lo = 0;
     const loState = await at(0, key, text);
@@ -192,7 +192,13 @@ export async function articleHistory(evidence: Evidence[], terms: string[], opts
   const work = Promise.all(targets.map(t => unitHistory(t.chunk, t.unitKey, terms, { asOf: opts.asOf }).catch(() => [] as ArticleChange[])));
   const timeout = new Promise<ArticleChange[][]>(r => setTimeout(() => r([]), opts.deadlineMs ?? 14000));
   const all = (await Promise.race([work, timeout])).flat();
-  const picked = all.sort((a, b) => b.score - a.score).slice(0, opts.max ?? 3).sort((a, b) => a.date.localeCompare(b.date));
+  // The best two changes of each provision (a provision's history should not crowd out another's), then overall.
+  const perUnit = new Map<string, number>();
+  const picked = all.sort((a, b) => b.score - a.score).filter(c => {
+    const k = `${c.chunk.id}#${c.unitKey.split("i")[0]}`;
+    perUnit.set(k, (perUnit.get(k) || 0) + 1);
+    return perUnit.get(k)! <= 2;
+  }).slice(0, opts.max ?? 5).sort((a, b) => a.chunk.id.localeCompare(b.chunk.id) || a.date.localeCompare(b.date));
   const rs = loadReasons();
   const lines = await Promise.all(picked.map(async c => {
     const cached = rs?.[c.chunk.lawKey]?.find(r => r.mst === c.mst)?.text;
