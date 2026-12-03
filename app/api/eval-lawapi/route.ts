@@ -13,7 +13,7 @@ import { NextRequest } from "next/server";
 import { findPrecedents } from "@/lib/precedent";
 import { precedentIndexInfo } from "@/lib/precedent-index";
 import { ruleAnalysis } from "@/lib/analyze-rules";
-import { interpretationDetail, listInterpretationsPage } from "@/lib/law-api";
+import { fetchArticleUnits, interpretationDetail, lawVersionList, listInterpretationsPage } from "@/lib/law-api";
 import { loadNational } from "@/lib/corpus";
 import { articleHistoryLines, unitHistory } from "@/lib/article-history";
 
@@ -67,6 +67,12 @@ export async function GET(req: NextRequest) {
     if (!chunk) return Response.json({ error: "no such chunk" }, { status: 404 });
     const terms = (p.get("terms") || "").split(",").filter(Boolean);
     const t0 = Date.now();
+    if (p.get("debug") === "1") {
+      const vs = await lawVersionList(chunk.lawName);
+      const latest = vs[vs.length - 1];
+      const units = latest ? await fetchArticleUnits(latest.mst, chunk.articleNo) : null;
+      return Response.json({ lawName: chunk.lawName, n: vs.length, first: vs.slice(0, 2), last: vs.slice(-2), full: vs.filter(v => /전부|제정/.test(v.kind)).map(v => v.date), units: units ? Object.fromEntries([...units].map(([k, v]) => [k, v.slice(0, 160)])) : null });
+    }
     if (p.get("lines") === "1") {
       const ev = [{ n: 1, chunk, score: 1, via: "search" as const, reason: "질문에 인용된 조문", focus: { paras: [Number((p.get("unit") || "p0").match(/p(\d+)/)?.[1] || 0)].filter(Boolean), items: [Number((p.get("unit") || "").match(/i(\d+)/)?.[1] || 0)].filter(Boolean) } }];
       const lines = await articleHistoryLines(ev, terms, { asOf: p.get("asof") || undefined });
