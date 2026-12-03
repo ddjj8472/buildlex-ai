@@ -48,3 +48,10 @@ test("개정이유 발췌: the purpose follows its heading, and an item naming t
   assert.match(x, /확대함/);
   assert.doesNotMatch(x, /기숙사/);
 });
+
+test("조문 연혁: with 제1항 and 제2항제1호 both cited, the unit sharing the question's terms is chosen", () => {
+  const nat = loadNational();
+  const chunk = nat.byId.get("건축법시행령#86")!;
+  const t = focusTargets([{ n: 1, chunk, score: 1, via: "search", reason: "질문에 인용된 조문", focus: { paras: [1, 2], items: [1] } }], ["지구단위계획구역", "대지 상호간"]);
+  assert.deepEqual(t.map(x => x.unitKey), ["p2i1"]);
+});

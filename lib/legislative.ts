@@ -103,10 +103,15 @@ export function focusTargets(evidence: Evidence[], terms: string[], max = 2): { 
     if (e.chunk.kind !== "article" || out.some(o => o.chunk.id === e.chunk.id)) continue;
     const lines = lineMeta(e.chunk.text);
     const f = e.focus;
-    let t = f && (f.paras.length || f.items.length)
-      ? lines.find(m => (f.paras.length ? f.paras.includes(m.para) : true) && (f.items.length ? f.items.includes(m.item) : m.item === 0))
-      : undefined;
-    if (!t) t = lines.map(m => ({ m, s: termScore(m.l, terms) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s)[0]?.m;
+    // A question citing several 항 (제1항 and 제2항제1호) is about the line that also carries its terms; a unit's
+    // lines (호 with its 목) are scored together.
+    const unitScore = (para: number, item: number) => termScore(lines.filter(m => m.para === para && m.item === item).map(m => m.l).join(" "), terms);
+    const cited = f && (f.paras.length || f.items.length)
+      ? lines.filter(m => (f.paras.length ? f.paras.includes(m.para) : true) && (f.items.length ? f.items.includes(m.item) : m.item === 0))
+      : [];
+    const best = (ms: typeof lines) => ms.map(m => ({ m, s: unitScore(m.para, m.item) })).sort((a, b) => b.s - a.s || (b.m.item ? 1 : 0) - (a.m.item ? 1 : 0))[0];
+    let t = cited.length ? best(cited)?.m : undefined;
+    if (!t) { const b = best(lines); t = b && b.s > 0 ? b.m : undefined; }
     if (!t) continue;
     out.push({ chunk: e.chunk, unitKey: `p${t.para}${t.item ? `i${t.item}` : ""}` });
   }
