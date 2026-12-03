@@ -174,10 +174,17 @@ export async function fetchArticleUnits(mst: string, articleNo: string, timeoutM
   const u = units[0];
   if (!u) return null;
   const out = new Map<string, string>();
+  // Newer versions keep the amendment dates in fields (항제개정일자문자열 …) instead of inline <개정 …> tags.
+  const withTags = (o: J, body: string) => {
+    if (/<(?:개정|신설|전문개정)\s/.test(body)) return body;
+    const dates = Object.entries(o).filter(([k]) => /제개정일자문자열$/.test(k)).map(([, v]) => txt(v)).filter(Boolean).join(", ");
+    const kind = Object.entries(o).find(([k]) => /제개정유형$/.test(k))?.[1];
+    return dates ? `${body} <${txt(kind) === "신설" ? "신설" : "개정"} ${dates}>` : body;
+  };
   const items = (key: string, hos: J[]) => hos.forEach((h, i) => {
     const num = Number((txt(h["호번호"]).match(/\d+/) || [String(i + 1)])[0]);
-    const mok = arr(h["목"] as J | J[] | undefined).map(rec).map(m => strip(txt(m["목내용"]))).filter(Boolean);
-    out.set(`${key}i${num}`, [strip(txt(h["호내용"])), ...mok].join(" "));
+    const mok = arr(h["목"] as J | J[] | undefined).map(rec).map(m => withTags(m, strip(txt(m["목내용"])))).filter(Boolean);
+    out.set(`${key}i${num}`, [withTags(h, strip(txt(h["호내용"]))), ...mok].join(" "));
   });
   const hangs = arr(u["항"] as J | J[] | undefined).map(rec);
   if (!hangs.length || (hangs.length === 1 && !txt(hangs[0]["항번호"]))) {
@@ -189,7 +196,7 @@ export async function fetchArticleUnits(mst: string, articleNo: string, timeoutM
   hangs.forEach((h, i) => {
     const c = CIRCLED.indexOf(txt(h["항번호"]).trim()[0]);
     const key = `p${c >= 0 ? c + 1 : i + 1}`;
-    out.set(key, strip(txt(h["항내용"])));
+    out.set(key, withTags(h, strip(txt(h["항내용"]))));
     items(key, arr(h["호"] as J | J[] | undefined).map(rec));
   });
   return out;

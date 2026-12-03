@@ -76,6 +76,24 @@ function follow(units: Map<string, string>, key: string, text: string): { key: s
   return best && best.s >= 0.35 ? { key: best.key, text: best.text } : null;
 }
 
+/** The amendment tags on a unit's lines (and its 항's lead line) in the corpus text. */
+export function corpusTags(text: string, unitKey: string): string {
+  const m = unitKey.match(/^p(\d+)(?:i(\d+))?$/);
+  if (!m) return "";
+  const P = Number(m[1]), I = m[2] ? Number(m[2]) : 0;
+  const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+  let para = 0, item = 0;
+  const tags: string[] = [];
+  for (const l of text.split("\n").filter(x => x.trim())) {
+    const c = CIRCLED.indexOf(l.trim()[0]);
+    if (c >= 0) { para = c + 1; item = 0; }
+    const it = l.match(/^\s*(\d+)\.\s/);
+    if (it) item = Number(it[1]);
+    if (para === P && (item === I || item === 0)) tags.push(...(l.match(/<(?:신설|개정|전문개정)[^>]*>/g) || []));
+  }
+  return [...new Set(tags)].join(" ");
+}
+
 export type ArticleChange = { chunk: Chunk; unitKey: string; date: string; no: string; mst: string; kind: "개정" | "신설"; before: string; after: string; score: number };
 
 const versionsCache = new Map<string, Promise<LawVersion[]>>();
@@ -112,7 +130,8 @@ export async function unitHistory(chunk: Chunk, unitKey: string, terms: string[]
   const before = (d: string) => [...versions].reverse().find(v => v.date < d);
 
   const changes: ArticleChange[] = [];
-  let key = unitKey, text = start, lead = leadOf(cur, unitKey), upto = latest.date;
+  // The corpus copy of the current text carries the amendment tags the API's current version may leave out.
+  let key = unitKey, text = `${start} ${corpusTags(chunk.text, unitKey)}`, lead = leadOf(cur, unitKey), upto = latest.date;
   for (let round = 0; round < (opts.rounds ?? 3); round++) {
     const dates = tagDates(`${text} ${lead}`).filter(d => d < upto && d > floor && (!opts.asOf || d <= opts.asOf));
     // The state as it stands is the one after the newest of these dates; one more state precedes the oldest.

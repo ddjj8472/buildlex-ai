@@ -30,3 +30,10 @@ test("조문 연혁: the focus unit is the 항·호 the question names", () => {
   const t2 = focusTargets([{ n: 1, chunk: nat.byId.get("건축법시행령#34")!, score: 1, via: "search", reason: "질문에 인용된 조문", focus: { paras: [2], items: [] } }], []);
   assert.deepEqual(t2.map(x => x.unitKey), ["p2"]);
 });
+
+test("조문 연혁: the corpus tags of a 호 include its 항's lead line", async () => {
+  const { corpusTags } = await import("../lib/article-history.ts");
+  const nat = loadNational();
+  assert.match(corpusTags(nat.byId.get("건축법시행령#86")!.text, "p2i1"), /신설 2015\.7\.6/);
+  assert.match(corpusTags(nat.byId.get("건축법시행령#34")!.text, "p2"), /2009\.7\.16/);
+});
