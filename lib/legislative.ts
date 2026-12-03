@@ -175,13 +175,26 @@ export function pickAmendments(evidence: Evidence[], terms: string[], max = 2, a
 export function excerptReasons(paras: string[], articleNo: string, terms: string[], max = 700): string {
   // Segment at item level: 제·개정이유 list their 주요내용 as "가. … 나. …" / "1) … 2) …", often in one paragraph.
   const segs = paras.flatMap(p => p.split(/\s(?=[가-하]\.\s|\d+\)\s)/)).map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+  // Headings alone ("[일부개정]", "◇ 개정이유", "◇ 주요내용") say nothing; the text follows them.
+  const isHead = (x: string) => /^\[[^\]]*\]$|^◇\s*(개정이유|제정이유|주요내용|주요골자)\s*$/.test(x);
   const n = articleNo.replace(/\s+/g, "").match(/^제(\d+)조(?:의(\d+))?/);
-  // "제32조" must not match "제32조의2", and "제3조" not "제32조".
-  const named = n ? new RegExp(`제${n[1]}조${n[2] ? `의${n[2]}` : "(?!의)"}`) : null;
-  const purpose = segs.find(x => /개정이유|제정이유/.test(x)) ?? segs[0] ?? "";
-  const head = purpose.replace(/^.*?(개정이유|제정이유)\s*/, "").split(/(?<=임\.|함\.|것임\.)\s/)[0].slice(0, 200);
-  const byNum = named ? segs.filter(x => named.test(x.replace(/\s+/g, ""))) : [];
-  const picked = byNum.length ? byNum : segs.filter(x => x !== purpose).map(x => ({ x, s: termScore(x, terms) })).filter(v => v.s > 0).sort((a, b) => b.s - a.s).slice(0, 2).map(v => v.x);
+  // "제32조" must not match "제32조의2", and "제3조" not "제32조"; older reasons write "第32條".
+  const named = n ? new RegExp(`(?:제${n[1]}조${n[2] ? `의${n[2]}` : "(?!의)"}|第${n[1]}條${n[2] ? `의${n[2]}` : "(?!의)"})`) : null;
+  const pi = segs.findIndex(x => /개정이유|제정이유/.test(x));
+  let purpose = pi >= 0 ? segs[pi] : segs.find(x => !isHead(x)) ?? "";
+  if (pi >= 0 && isHead(purpose)) purpose = segs.slice(pi + 1).find(x => !isHead(x)) ?? "";
+  const body = purpose.replace(/^.*?(개정이유|제정이유)\s*/, "");
+  // The opening sentence states the purpose; it can be long in older reasons, so cut at a sentence end near 360.
+  const lastDot = body.slice(0, 360).lastIndexOf(".");
+  const head = (body.length <= 360 ? body : lastDot > 120 ? body.slice(0, lastDot + 1) : `${body.slice(0, 359)}…`).trim();
+  // A 주요내용 item naming the article, with the sub-items ("1) …") that follow its heading.
+  const byNum: string[] = [];
+  if (named) segs.forEach((x, i) => {
+    if (!named.test(x.replace(/\s+/g, "")) || x === purpose) return;
+    byNum.push(x);
+    for (let j = i + 1; j < segs.length && /^\d+\)\s/.test(segs[j]) && byNum.length < 4; j++) byNum.push(segs[j]);
+  });
+  const picked = byNum.length ? byNum : segs.filter(x => x !== purpose && !isHead(x)).map(x => ({ x, s: termScore(x, terms) })).filter(v => v.s > 0).sort((a, b) => b.s - a.s).slice(0, 2).map(v => v.x);
   const text = [...new Set([head, ...picked])].filter(Boolean).join(" … ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }

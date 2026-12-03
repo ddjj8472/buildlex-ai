@@ -37,3 +37,14 @@ test("조문 연혁: the corpus tags of a 호 include its 항's lead line", asyn
   assert.match(corpusTags(nat.byId.get("건축법시행령#86")!.text, "p2i1"), /신설 2015\.7\.6/);
   assert.match(corpusTags(nat.byId.get("건축법시행령#34")!.text, "p2"), /2009\.7\.16/);
 });
+
+test("개정이유 발췌: the purpose follows its heading, and an item naming the article brings its sub-items", async () => {
+  const { excerptReasons } = await import("../lib/legislative.ts");
+  const old = ["[일부개정]", "◇개정이유", "용도변경허가제를 신고제로 전환하는 등 행정규제기본법에 의한 규제정비계획에 따라 국민에게 불편을 주고 있는 건축규제를 폐지 또는 완화하려는 것임.", "◇주요골자", "가. 미관심의제도를 폐지함(現行 第5條第3項第7號 削除)."];
+  assert.match(excerptReasons(old, "제34조", []), /규제를 폐지 또는 완화/);
+  const r = ["[일부개정]", "◇ 개정이유", "일부 미비점을 개선ㆍ보완하려는 것임.", "◇ 주요내용", "다. 높이 제한 기준 적용 제외 등(제86조제1항 및 제5항) 1) 너비 20미터 이상의 도로로서 건축조례로 정하는 도로에 접한 대지 상호간의 경우에만 적용하지 아니하고 있으나, 범위를 확대함. 2) 반대편의 대지경계선 요건을 추가함.", "라. 기숙사 기준 완화(별표 1)"];
+  const x = excerptReasons(r, "제86조", []);
+  assert.match(x, /미비점/);
+  assert.match(x, /확대함/);
+  assert.doesNotMatch(x, /기숙사/);
+});
