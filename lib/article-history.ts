@@ -33,7 +33,7 @@ const squash = (s: string) => untag(s).replace(/[\s.,·ㆍ()「」『』"“”'
 const plain = (s: string) => squash(s)
   .replace(/(건설부|건설교통부|국토해양부|국토교통부|국토부)(령|장관)/g, "부$2")
   .replace(/하여야/g, "해야").replace(/당해/g, "해당").replace(/의1에/g, "의어느하나에").replace(/내지/g, "부터")
-  .replace(/에의하여|에따라|에의한|에따른/g, "에따라").replace(/(령|규칙|조례)(이|가)정하는/g, "$1으로정하는").replace(/(령|규칙|조례)(이|가)정한/g, "$1으로정한").replace(/이상인것/g, "이상인것").replace(/아니한다/g, "않는다");
+  .replace(/에의하여|에따라|에의한|에따른/g, "에따라").replace(/제\d+조(의\d+)?/g, "제#조").replace(/의규정에의하여/g, "에따라").replace(/(령|규칙|조례)(이|가)정하는/g, "$1으로정하는").replace(/(령|규칙|조례)(이|가)정한/g, "$1으로정한").replace(/이상인것/g, "이상인것").replace(/아니한다/g, "않는다");
 const bigrams = (s: string) => { const m = new Map<string, number>(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
 /** Dice similarity of character bigrams (0–1). */
 export function similarity(a: string, b: string): number {
@@ -180,15 +180,21 @@ const unitLabel = (articleNo: string, key: string) => {
 
 /** [조문 연혁] lines for the prompt: at most `max` changes across the focus provisions, with their reasons. */
 export async function articleHistoryLines(evidence: Evidence[], terms: string[], opts: { asOf?: string; max?: number; deadlineMs?: number } = {}): Promise<string[]> {
-  if (!lawApiEnabled()) return [];
+  return (await articleHistory(evidence, terms, opts)).lines;
+}
+
+/** The [조문 연혁] lines and the provisions they cover ("법령명 제N조", to drop a duplicate [입법 취지] line). */
+export async function articleHistory(evidence: Evidence[], terms: string[], opts: { asOf?: string; max?: number; deadlineMs?: number } = {}): Promise<{ lines: string[]; covered: string[] }> {
+  const none = { lines: [] as string[], covered: [] as string[] };
+  if (!lawApiEnabled()) return none;
   const targets = focusTargets(evidence, terms, 2).filter(t => t.chunk.lawKey && t.chunk.kind === "article" && !t.chunk.region);
-  if (!targets.length) return [];
+  if (!targets.length) return none;
   const work = Promise.all(targets.map(t => unitHistory(t.chunk, t.unitKey, terms, { asOf: opts.asOf }).catch(() => [] as ArticleChange[])));
   const timeout = new Promise<ArticleChange[][]>(r => setTimeout(() => r([]), opts.deadlineMs ?? 14000));
   const all = (await Promise.race([work, timeout])).flat();
   const picked = all.sort((a, b) => b.score - a.score).slice(0, opts.max ?? 3).sort((a, b) => a.date.localeCompare(b.date));
   const rs = loadReasons();
-  return Promise.all(picked.map(async c => {
+  const lines = await Promise.all(picked.map(async c => {
     const cached = rs?.[c.chunk.lawKey]?.find(r => r.mst === c.mst)?.text;
     const paras = cached ? cached.split("\n") : await fetchLawReasons(c.mst, 9000).catch(() => [] as string[]);
     const reason = excerptReasons(paras, c.chunk.articleNo, terms, 320);
@@ -202,4 +208,5 @@ export async function articleHistoryLines(evidence: Evidence[], terms: string[],
       ...(substance.length >= 30 ? [`  그 개정의 제·개정이유: "${reason}"`] : []),
     ].join("\n");
   }));
+  return { lines, covered: [...new Set(picked.map(c => `${c.chunk.lawName} ${c.chunk.articleNo}`))] };
 }

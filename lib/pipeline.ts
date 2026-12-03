@@ -12,6 +12,7 @@ import { analyzeStructure } from "./structure.ts";
 import { findPrecedents } from "./precedent.ts";
 import { loadPrecedentIndex } from "./precedent-index.ts";
 import { legislativePurpose } from "./legislative.ts";
+import { articleHistory } from "./article-history.ts";
 import { answerPrompt, analysisPrompt, formatEvidence, evaluationPrompt, rerankPrompt, type Note, type Turn } from "./prompts.ts";
 import { hybridSearch, type Reranker } from "./search.ts";
 
@@ -353,12 +354,18 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
   const purpose = needsReasoning(input.query)
     ? legislativePurpose(evidence, analysis.legalTerms, input.asOf).catch(e => { warnings.push(`입법 취지 조회 실패: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`); return [] as string[]; })
     : Promise.resolve([] as string[]);
+  // 조문 연혁: how the focus provision read before each amendment that changed it, and why (lib/article-history.ts).
+  const history = needsReasoning(input.query)
+    ? articleHistory(evidence, analysis.legalTerms, { asOf: input.asOf }).catch(e => { warnings.push(`조문 연혁 조회 실패: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`); return { lines: [] as string[], covered: [] as string[] }; })
+    : Promise.resolve({ lines: [] as string[], covered: [] as string[] });
   // 해석례: for judgment questions, similar precedents by meaning (lib/precedent.ts), with their 이유.
   if ((lawApiEnabled() || loadPrecedentIndex()) && needsReasoning(input.query)) {
     interpretations = await findPrecedents({ query: input.query, analysis, structureLines, holdout: input.holdout, holdoutNos: input.holdoutNos, asOf: input.asOf }).catch(e => { warnings.push(`해석례 검색 실패: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`); return []; });
   }
-  const purposeLines = await purpose;
-  if (purposeLines.length) structureLines = [...structureLines, ...purposeLines];
+  const [purposeLines, hist] = await Promise.all([purpose, history]);
+  // A provision with its 조문 연혁 already carries the reason of the change that matters: no second [입법 취지].
+  const purposeKept = purposeLines.filter(l => !hist.covered.some(c => l.startsWith(`[입법 취지] ${c}`)));
+  if (purposeKept.length || hist.lines.length) structureLines = [...structureLines, ...hist.lines, ...purposeKept];
   shift += Math.min(15000, Date.now() - t0);
   let notes = matchNotes(`${analysis.standalone} ${analysis.legalTerms.join(" ")}`, evidence.map(e => e.chunk.id));
   // 법리 노트: general interpretation principles matched on the question itself (lib/doctrine.ts).
