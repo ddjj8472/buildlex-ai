@@ -48,7 +48,7 @@ export function similarity(a: string, b: string): number {
 export const substantive = (before: string, after: string) => similarity(plain(before), plain(after)) < 0.95 && plain(before) !== plain(after);
 
 /** The changed middle of two texts, with a little context on each side, each at most `max` characters. */
-export function changedSpan(before: string, after: string, max = 240): { before: string; after: string } {
+export function changedSpan(before: string, after: string, max = 380): { before: string; after: string } {
   const a = untag(before), b = untag(after);
   let p = 0;
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
@@ -197,7 +197,11 @@ export async function articleHistory(evidence: Evidence[], terms: string[], opts
   const lines = await Promise.all(picked.map(async c => {
     const cached = rs?.[c.chunk.lawKey]?.find(r => r.mst === c.mst)?.text;
     const paras = cached ? cached.split("\n") : await fetchLawReasons(c.mst, 9000).catch(() => [] as string[]);
-    const reason = excerptReasons(paras, c.chunk.articleNo, terms, 320);
+    // The item of the reason naming this article says why this provision changed; the law's opening sentence
+    // (often about other articles) comes second and short.
+    const full = excerptReasons(paras, c.chunk.articleNo, terms, 900);
+    const parts = full.split(" … ");
+    const reason = (parts.length > 1 ? [...parts.slice(1), parts[0].slice(0, 140)] : parts).join(" … ").slice(0, 420);
     const substance = reason.replace(/\[[^\]]*\]|◇|개정이유|제정이유|주요내용|\s/g, "");
     const span = c.kind === "개정" ? changedSpan(c.before, c.after) : { before: "", after: untag(c.after).slice(0, 240) };
     const head = `[조문 연혁] ${c.chunk.lawName} ${unitLabel(c.chunk.articleNo, c.unitKey)} — ${fmt(c.date)} ${c.kind}${c.no ? `(공포번호 제${Number(c.no)}호)` : ""}`;
