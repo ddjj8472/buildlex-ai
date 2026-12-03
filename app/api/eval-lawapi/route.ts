@@ -5,15 +5,18 @@
 //   kind=law    → one law version (?mst=) — top-level keys and the 제개정이유 excerpt
 //   kind=index  → the built 해석례 vector index / 개정이유 file (info only)
 //   kind=prec   → precedent search as the pipeline runs it (?query=&asOf=&holdout=&nos=) — titles and scores
+//   kind=scan   → candidate 해석례 for the eval set (?query=&from=YYYY&skip=no,no) with screening flags
+//   kind=cases  → full 질의요지·회답·이유 of chosen 해석례 (?ids=id,id) in the tests/minwon.json shape
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { findPrecedents } from "@/lib/precedent";
 import { precedentIndexInfo } from "@/lib/precedent-index";
 import { ruleAnalysis } from "@/lib/analyze-rules";
+import { interpretationDetail, listInterpretationsPage } from "@/lib/law-api";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 const API = "https://www.law.go.kr/DRF";
@@ -64,5 +67,51 @@ export async function GET(req: NextRequest) {
     const hits = await findPrecedents({ query, analysis: ruleAnalysis(query, [], {}), structureLines: [], holdout: p.get("holdout") ? [p.get("holdout")!] : undefined, holdoutNos: p.get("nos") ? p.get("nos")!.split(",") : undefined, asOf: p.get("asOf") || undefined, limit: 5 });
     return Response.json({ ms: Date.now() - t, hits: hits.map(h => ({ title: h.title, date: h.date, agency: h.agency, q: h.question.slice(0, 120) })) });
   }
+  if (kind === "scan") {
+    const query = p.get("query") || "건축법", from = p.get("from") || "2018";
+    const skip = new Set((p.get("skip") || "").split(",").filter(Boolean));
+    const items: Awaited<ReturnType<typeof listInterpretationsPage>>["items"] = [];
+    for (let page = 1; page <= 10; page++) {
+      const r = await listInterpretationsPage(query, page);
+      items.push(...r.items);
+      if (!r.items.length || page * 100 >= r.total) break;
+    }
+    const pick = items.filter(it => it.date.slice(0, 4) >= from && !skip.has(it.no));
+    const out = await pool(pick, 8, async it => {
+      const d = await interpretationDetail(it.id, 12000).catch(() => null);
+      if (!d) return { ...it, error: true };
+      const r = d.reason;
+      return {
+        id: it.id, no: it.no, date: it.date, asker: it.asker, title: it.title,
+        assembly: /검토보고서|심사보고서|국회\s*\S*위원회|의안번호|국회 회의록/.test(r),
+        reform: /법령정비\s*권고|정비할\s*필요|입법적으로\s*(?:정비|보완)/.test(r),
+        multi: /^\s*가\.|\n\s*가\.|\(가\)|나\.\s/.test(d.question),
+        qLen: d.question.length, answer: d.answer.slice(0, 220), question: d.question.slice(0, 220),
+      };
+    });
+    return Response.json({ total: items.length, scanned: pick.length, cases: out });
+  }
+  if (kind === "cases") {
+    const ids = (p.get("ids") || "").split(",").filter(Boolean);
+    const meta = new Map<string, { no: string; date: string; asker: string; title: string }>();
+    for (const q of (p.get("query") || "건축법").split("|")) for (let page = 1; page <= 10; page++) {
+      const r = await listInterpretationsPage(q, page);
+      for (const it of r.items) if (ids.includes(it.id)) meta.set(it.id, it);
+      if (!r.items.length || page * 100 >= r.total || meta.size === ids.length) break;
+    }
+    const cases = await pool(ids, 6, async id => {
+      const d = await interpretationDetail(id, 15000);
+      const m = meta.get(id);
+      return { id, no: m?.no || "", date: (m?.date || "").replace(/^(\d{4})\.(\d{2})\.(\d{2})$/, (_, y, mo, da) => `${y}. ${+mo}. ${+da}.`), asker: m?.asker || "", title: m?.title || "", question: d.question, answer: d.answer, reason: d.reason, url: `https://www.law.go.kr/LSW/expcInfoP.do?expcSeq=${id}` };
+    });
+    return Response.json({ cases });
+  }
   return Response.json({ error: "kind" }, { status: 400 });
+}
+
+async function pool<T, R>(xs: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(xs.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, xs.length) }, async () => { while (next < xs.length) { const i = next++; out[i] = await fn(xs[i]); } }));
+  return out;
 }
