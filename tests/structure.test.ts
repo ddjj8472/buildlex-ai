@@ -167,3 +167,30 @@ test("adjudication arbiter: a split between the text and system judges is decide
   assert.match(judgePrompt({ ...base, role: "system" }), /체계·목적 검토관/);
   assert.match(arbiterPrompt({ ...base, split: [{ label: "가", text: text.get("가")!, system: system.get("가")! }] }), /2006다81035/);
 });
+
+test("reasoning: an agreed conclusion that adds a limit against a relaxing amendment goes to the judges", async () => {
+  const { addedLimits, reliefHistory, limitOnlyIssues, judgePrompt } = await import("../lib/reason.ts");
+  const quote = "다음 각 목의 어느 하나에 해당하는 구역 안의 대지 상호간에 건축하는 건축물로서 해당 대지가 너비 20미터 이상의 도로에 접한 경우";
+  const mk = (answer: string, conclusion = "예") => ({ label: "가", issue: "x", rules: [{ n: 1, quote }], elements: [], exceptions: [], method: "", basis: "문언", counter: "c", conclusion, answer });
+  const narrow = mk("동일한 지구단위계획구역 안에 있는 대지 상호간만을 의미합니다.");
+  assert.deepEqual(addedLimits(narrow), ["동일한 지구단위계획구역", "상호간만"]);
+  // Denying the limit, or a limit the text itself states, adds none.
+  assert.deepEqual(addedLimits(mk("동일한 지구단위계획구역 안에 있는 대지 상호간만을 의미하는 것은 아닙니다.", "아니오")), []);
+  assert.deepEqual(addedLimits({ ...mk("구역 안의 대지 상호간에 건축하는 건축물만 해당합니다."), rules: [{ n: 1, quote: "건축물만 해당한다" }] }), []);
+  assert.deepEqual(addedLimits(mk("같은 법 제2조에 따라 50제곱미터 미만이면 됩니다.")), []);
+  assert.deepEqual(addedLimits(mk("해당 건축물 전체에 직통계단을 2개소 이상 설치해야 합니다.")), ["건축물 전체"]);
+
+  const hist = `[조문 연혁] 건축법 시행령 제86조제2항제1호 — 2016. 7. 19. 개정(공포번호 제27365호)\n  개정 전: "…"\n  개정 후: "…"\n  그 개정의 제·개정이유: "사. 일조 등의 확보를 위한 정북방향 이격 거리 완화(제86조제2항제1호)"`;
+  assert.equal(reliefHistory(hist), true);
+  assert.equal(reliefHistory(`[조문 연혁] x\n  개정 후: "완화하여 적용한다"\n  그 개정의 제·개정이유: "용어를 정비함"`), false, "완화 in the amended text is not the amendment's direction");
+  assert.equal(reliefHistory(`[용어] '완화' …`), false);
+
+  const c = consolidate([1, 2, 3].map(() => ({ model: "m", a: parseAnalysis({ issues: [narrow] }) })))!;
+  const q = "“지구단위계획구역 안의 대지 상호간”은 “동일한 지구단위계획구역 안에 있는 대지 상호간”의 경우만을 의미하는지?";
+  assert.equal(isContested(c, { query: q }), false, "no relaxing amendment: stays with the analyses");
+  assert.equal(isContested(c, { query: q, structure: hist }), true);
+  assert.equal(limitOnlyIssues(c, { query: q, structure: hist }).length, 1);
+  assert.match(judgePrompt({ query: q, c, evidenceText: "e", structure: hist }), /검토 사유: .*동일한 지구단위계획구역/);
+  const plain = consolidate([1, 2, 3].map(() => ({ model: "m", a: parseAnalysis({ issues: [mk("너비 20미터 이상의 도로에 접하면 적용하지 않습니다.")] }) })))!;
+  assert.equal(isContested(plain, { query: q, structure: hist }), false, "no added limit: no judges");
+});

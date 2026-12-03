@@ -180,15 +180,17 @@ const ROLE_BRIEF: Record<JudgeRole, string> = {
 };
 
 export function judgePrompt(p: { query: string; c: Consolidated; structure?: string; evidenceText: string; doctrine?: string; interpretations?: Interpretation[]; role?: JudgeRole }): string {
+  const onlyLimit = new Set(limitOnlyIssues(p.c, { query: p.query, structure: p.structure }).map(i => i.label));
   const issues = contestedIssues(p.c, { query: p.query, structure: p.structure }).map(i => [
     `(${i.label}) 쟁점: ${i.issue}`,
+    onlyLimit.has(i.label) ? `  검토 사유: 이 조문의 개정 연혁·취지는 적용을 완화·확대한 것인데, 분석 결론이 인용 조문에 없는 한정(${addedLimits(i).join(", ")})을 붙였다. 그 한정이 원문에서 나오는지 확인한다.` : "",
     `  분석 결론(${i.votes.filter(v => v === i.conclusion).length}/${i.votes.length}): ${i.conclusion} — ${i.answer}`,
     `  그 근거 유형: ${i.basis || "-"}`,
     ...i.rules.map(r => `  인용 [근거 ${r.n}]: "${r.quote}"`),
     i.counter ? `  반론: ${i.counter}` : "",
     i.alt ? `  반대 결론(${i.votes.filter(v => v === i.alt!.conclusion).length}/${i.votes.length}): ${i.alt.conclusion} — ${i.alt.answer}` : "",
   ].filter(Boolean).join("\n")).join("\n\n");
-  return `너는 대한민국 법제처의 선임 법제관이다. 아래 쟁점은 하위 분석의 결론을 그대로 믿기 어려운 것이다(결론이 엇갈렸거나, 반대해석에 기대거나, 준용·적용 제외·부칙처럼 조문 사이의 관계로 결론이 정해지는 쟁점). 하위 분석의 결론에 끌려가지 말고 [검색 근거] 원문과 [법령 구조 분석]만으로 결론을 다시 판정해 JSON으로만 답한다.${p.role ? `\n${ROLE_BRIEF[p.role]}\n` : ""} [입법 취지]는 그 조문을 만들거나 바꾼 개정의 공식 제·개정이유다. 문언이 두 가지로 읽힐 때 어느 쪽이 그 개정의 목적에 맞는지 정하는 근거로 쓰고, 명확한 문언을 뒤집는 데 쓰지 않는다. [조문 연혁]은 쟁점 조문이 개정 전에 어떻게 쓰여 있었고 언제 왜 바뀌었는지(개정 전·후 문구와 그 개정의 제·개정이유)다. 문언이 두 가지로 읽힐 때는 그 문구가 들어온 개정의 목적에 맞는 쪽으로 읽는다: 규제를 완화하거나 문구만 정비한 개정이면 바뀐 문구를 개정 전보다 엄격하게 읽지 않고, 개정 전에도 있던 요건에 그 개정이 만들지 않은 한정을 읽어 넣지 않는다. 항을 호로 나누거나 어순을 바꾸는 등 문장·조문 정비만 한 개정은 그 개정이유가 내용 변경을 말하지 않는 한 요건을 바꾼 것으로 보지 않고, 그 뒤의 표현을 정비 전 문구의 뜻대로 읽는다. 명확한 문언을 뒤집는 데는 쓰지 않는다.
+  return `너는 대한민국 법제처의 선임 법제관이다. 아래 쟁점은 하위 분석의 결론을 그대로 믿기 어려운 것이다(결론이 엇갈렸거나, 반대해석에 기대거나, 준용·적용 제외·부칙처럼 조문 사이의 관계로 결론이 정해지거나, 개정 연혁·취지와 달리 조문에 없는 한정을 붙인 쟁점). 하위 분석의 결론에 끌려가지 말고 [검색 근거] 원문과 [법령 구조 분석]만으로 결론을 다시 판정해 JSON으로만 답한다.${p.role ? `\n${ROLE_BRIEF[p.role]}\n` : ""} [입법 취지]는 그 조문을 만들거나 바꾼 개정의 공식 제·개정이유다. 문언이 두 가지로 읽힐 때 어느 쪽이 그 개정의 목적에 맞는지 정하는 근거로 쓰고, 명확한 문언을 뒤집는 데 쓰지 않는다. [조문 연혁]은 쟁점 조문이 개정 전에 어떻게 쓰여 있었고 언제 왜 바뀌었는지(개정 전·후 문구와 그 개정의 제·개정이유)다. 문언이 두 가지로 읽힐 때는 그 문구가 들어온 개정의 목적에 맞는 쪽으로 읽는다: 규제를 완화하거나 문구만 정비한 개정이면 바뀐 문구를 개정 전보다 엄격하게 읽지 않고, 개정 전에도 있던 요건에 그 개정이 만들지 않은 한정을 읽어 넣지 않는다. 항을 호로 나누거나 어순을 바꾸는 등 문장·조문 정비만 한 개정은 그 개정이유가 내용 변경을 말하지 않는 한 요건을 바꾼 것으로 보지 않고, 그 뒤의 표현을 정비 전 문구의 뜻대로 읽는다. 명확한 문언을 뒤집는 데는 쓰지 않는다.
 
 [판정 방법]
 1. 결론을 좌우하는 문언이 대상을 명시적으로 한정·배제하는지 확인한다. 명시적이면 그 문언대로 판정한다.
@@ -357,9 +359,45 @@ const SCOPE_Q = /(포함되|해당하|해당되|적용되|적용받|준용하|�
 export function contestedIssues(c: Consolidated, ctx: ContestContext = {}) {
   const structural = /\[(준용|적용 제외|부칙)/.test(ctx.structure || "");
   const scope = SCOPE_Q.test(ctx.query || "");
+  const relief = reliefHistory(ctx.structure);
   // A scope or permission question is where reading the text literally most often fails (both a literal 아니오
-  // and a literal 예): it always goes to the judges.
-  return c.issues.filter(i => !i.agree || /반대해석/.test(i.basis || "") || structural || scope);
+  // and a literal 예): it always goes to the judges. So does an agreed conclusion that adds a limit the cited text
+  // does not contain while the provision's amendments relaxed or widened it.
+  return c.issues.filter(i => !i.agree || /반대해석/.test(i.basis || "") || structural || scope || (relief && addedLimits(i).length > 0));
+}
+
+/** A 제·개정이유 that relaxes or widens the rule — the direction the amended wording is to be read in. */
+const RELIEF = /완화|확대|적용\s*제외|적용하지\s*아니하도록|폐지|합리화|간소화|불편|해소/;
+/** Whether a [조문 연혁] or [입법 취지] line gives a 제·개정이유 that relaxes or widens (the reason part only, not the
+ * amended text, which may itself mention 완화). */
+export function reliefHistory(structure = ""): boolean {
+  return structure.split(/\n(?=\[)/).some(b => /^\[(조문 연혁|입법 취지)\]/.test(b) && RELIEF.test(b.split("제·개정이유:")[1] || ""));
+}
+
+const squash = (s: string) => s.replace(/\s+/g, "");
+/**
+ * Limits an analysis answer puts on a term that the cited text does not: "같은/동일한 X", "X만", "X에 한정",
+ * "X 전체", "모든 X". A sentence that denies the limit ("…만을 의미하는 것은 아닙니다") adds none.
+ */
+export function addedLimits(i: Pick<ReasonIssue, "answer" | "rules" | "elements" | "exceptions">): string[] {
+  const src = squash([...i.rules, ...i.elements, ...i.exceptions].map(x => x.quote || "").join(" "));
+  const out = new Set<string>();
+  for (const s of (i.answer || "").split(/(?<=[.。])\s*/)) {
+    if (/것(은|이)\s*아[니닙닌님]/.test(s)) continue;
+    for (const m of s.matchAll(/(?:동일한|같은)\s*([가-힣]{2,})/g)) if (!/^(법|항|호|목|조|영|규칙|시행령)$/.test(m[1]) && !src.includes(squash(m[0]))) out.add(m[0]);
+    for (const m of s.matchAll(/([가-힣]{2,})만(?:을|으로|이|\s|$)/g)) if (!/미$/.test(m[1]) && !src.includes(`${m[1]}만`)) out.add(`${m[1]}만`);
+    for (const m of s.matchAll(/([가-힣]{2,})\s*(?:에|으로|로)\s*(?:한정|한하여|한해|국한)/g)) if (!new RegExp(`${m[1]}(에|으로|로)?(한정|한하|한해|국한)`).test(src)) out.add(m[0]);
+    for (const m of s.matchAll(/([가-힣]{2,})\s*전체/g)) if (!src.includes(squash(m[0]))) out.add(m[0]);
+    for (const m of s.matchAll(/모든\s*([가-힣]{2,})/g)) if (!src.includes(squash(m[0]))) out.add(m[0]);
+  }
+  return [...out];
+}
+/** Agreed issues that go to the judges only because they add a limit against a relaxing amendment. */
+export function limitOnlyIssues(c: Consolidated, ctx: ContestContext = {}) {
+  const structural = /\[(준용|적용 제외|부칙)/.test(ctx.structure || "");
+  const scope = SCOPE_Q.test(ctx.query || "");
+  if (structural || scope || !reliefHistory(ctx.structure)) return [];
+  return c.issues.filter(i => i.agree && !/반대해석/.test(i.basis || "") && addedLimits(i).length > 0);
 }
 export function isContested(c: Consolidated | null, ctx: ContestContext = {}): boolean {
   return !!c && contestedIssues(c, ctx).length > 0;
