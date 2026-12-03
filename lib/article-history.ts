@@ -187,7 +187,7 @@ export async function articleHistoryLines(evidence: Evidence[], terms: string[],
 export async function articleHistory(evidence: Evidence[], terms: string[], opts: { asOf?: string; max?: number; deadlineMs?: number } = {}): Promise<{ lines: string[]; covered: string[] }> {
   const none = { lines: [] as string[], covered: [] as string[] };
   if (!lawApiEnabled()) return none;
-  const targets = focusTargets(evidence, terms, 2).filter(t => t.chunk.lawKey && t.chunk.kind === "article" && !t.chunk.region);
+  const targets = focusTargets(evidence, terms, 3).filter(t => t.chunk.lawKey && t.chunk.kind === "article" && !t.chunk.region);
   if (!targets.length) return none;
   const work = Promise.all(targets.map(t => unitHistory(t.chunk, t.unitKey, terms, { asOf: opts.asOf }).catch(() => [] as ArticleChange[])));
   const timeout = new Promise<ArticleChange[][]>(r => setTimeout(() => r([]), opts.deadlineMs ?? 14000));

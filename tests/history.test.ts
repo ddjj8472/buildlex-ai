@@ -55,3 +55,14 @@ test("조문 연혁: with 제1항 and 제2항제1호 both cited, the unit sharin
   const t = focusTargets([{ n: 1, chunk, score: 1, via: "search", reason: "질문에 인용된 조문", focus: { paras: [1, 2], items: [1] } }], ["지구단위계획구역", "대지 상호간"]);
   assert.deepEqual(t.map(x => x.unitKey), ["p2i1"]);
 });
+
+test("조문 연혁: a citation down to the 호 comes before a bare article cited in passing", () => {
+  const nat = loadNational();
+  const t = focusTargets([
+    { n: 1, chunk: nat.byId.get("건축법#2")!, score: 1, via: "search", reason: "질문에 인용된 조문", focus: { paras: [1], items: [] } },
+    { n: 2, chunk: nat.byId.get("건축법#5")!, score: 1, via: "search", reason: "질문에 인용된 조문" },
+    { n: 3, chunk: nat.byId.get("건축법시행령#6")!, score: 1, via: "search", reason: "질문에 인용된 조문", focus: { paras: [1], items: [6] } },
+  ], [], 2);
+  assert.equal(t[0].chunk.id, "건축법시행령#6");
+  assert.equal(t[0].unitKey, "p1i6");
+});

@@ -93,8 +93,11 @@ function reasonScore(text: string, articleNo: string, heading: string, terms: st
  * question names (Evidence.focus), else the line sharing most of its terms.
  */
 export function focusTargets(evidence: Evidence[], terms: string[], max = 2): { chunk: Chunk; unitKey: string }[] {
+  // A citation down to the 호 ("시행령 제6조제1항제6호가목") is what the question turns on; a bare 조 or a
+  // definition cited in passing comes after it.
+  const cited = evidence.filter(e => e.reason === "질문에 인용된 조문").map((e, i) => ({ e, i, k: e.focus?.items.length ? 2 : e.focus?.paras.length ? 1 : 0 }));
   const cands = [
-    ...evidence.filter(e => e.reason === "질문에 인용된 조문"),
+    ...cited.sort((a, b) => b.k - a.k || a.i - b.i).map(x => x.e),
     ...evidence.filter(e => e.via === "search" && e.reason !== "질문에 인용된 조문").slice(0, 3),
   ];
   const out: { chunk: Chunk; unitKey: string }[] = [];
