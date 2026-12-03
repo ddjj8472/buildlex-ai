@@ -81,9 +81,10 @@ export function searchPrecedentIndex(p: { queryVec: Float32Array | null; queryTe
   const seen = new Set<string>();
   const unique = [...fused].sort((a, b) => b[1] - a[1]).filter(([i]) => {
     const c = x.cases[i];
-    const key = c.no || `${c.title}|${c.date}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
+    // Same case under two ids may also differ in 안건번호 formatting, so the title+date pair is checked too.
+    const keys = [c.no, `${normTitle(c.title)}|${dateKey(c.date)}`].filter(Boolean);
+    if (keys.some(k => seen.has(k))) return false;
+    keys.forEach(k => seen.add(k));
     return true;
   });
   return unique.slice(0, p.limit ?? 3).map(([i, score]) => {
