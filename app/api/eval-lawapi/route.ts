@@ -14,6 +14,8 @@ import { findPrecedents } from "@/lib/precedent";
 import { precedentIndexInfo } from "@/lib/precedent-index";
 import { ruleAnalysis } from "@/lib/analyze-rules";
 import { interpretationDetail, listInterpretationsPage } from "@/lib/law-api";
+import { loadNational } from "@/lib/corpus";
+import { articleHistoryLines, unitHistory } from "@/lib/article-history";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -58,6 +60,20 @@ export async function GET(req: NextRequest) {
     const d = await get({ endpoint: "lawService.do", target: "law", MST: p.get("mst") || "" });
     const law = (d["법령"] || {}) as Record<string, unknown>;
     return Response.json({ keys: Object.keys(law), shape: shape(Object.fromEntries(Object.entries(law).filter(([k]) => !/조문|별표/.test(k)))) });
+  }
+  // 조문 연혁 of one unit: ?kind=hist&id=건축법시행령%2334&unit=p2&terms=층,건축물 (lines=1: the prompt lines).
+  if (kind === "hist") {
+    const chunk = loadNational().chunks.find(c => c.id === (p.get("id") || ""));
+    if (!chunk) return Response.json({ error: "no such chunk" }, { status: 404 });
+    const terms = (p.get("terms") || "").split(",").filter(Boolean);
+    const t0 = Date.now();
+    if (p.get("lines") === "1") {
+      const ev = [{ n: 1, chunk, score: 1, via: "search" as const, reason: "질문에 인용된 조문", focus: { paras: [Number((p.get("unit") || "p0").match(/p(\d+)/)?.[1] || 0)].filter(Boolean), items: [Number((p.get("unit") || "").match(/i(\d+)/)?.[1] || 0)].filter(Boolean) } }];
+      const lines = await articleHistoryLines(ev, terms, { asOf: p.get("asof") || undefined });
+      return Response.json({ ms: Date.now() - t0, lines });
+    }
+    const changes = await unitHistory(chunk, p.get("unit") || "p1", terms, { asOf: p.get("asof") || undefined });
+    return Response.json({ ms: Date.now() - t0, changes: changes.map(({ chunk: _c, ...c }) => c) });
   }
   if (kind === "index") {
     const f = path.join(process.cwd(), "data", "index", "law-reasons.json");

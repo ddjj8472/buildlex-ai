@@ -124,3 +124,73 @@ export async function fetchLawReasons(mst: string, timeoutMs = 9000): Promise<st
   const flat = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(flat) : typeof v === "string" ? [v] : v && typeof v === "object" ? flat(Object.values(v as J)) : []);
   return flat(r["제개정이유내용"]).map(s => strip(s)).filter(Boolean);
 }
+
+/** One promulgated version of a law (연혁): 법령일련번호(MST), 공포일자 (YYYY-MM-DD), 공포번호, 제개정구분. */
+export type LawVersion = { mst: string; date: string; no: string; kind: string };
+const isoOf = (d: string) => (/^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : "");
+
+/**
+ * Every version of a law since it was enacted, oldest first (eflaw list, 연혁 included). Rows of other laws
+ * the name search also returns (일괄개정령 etc.) are dropped by 법령ID; one row per MST.
+ */
+export async function lawVersionList(lawName: string, timeoutMs = 8000): Promise<LawVersion[]> {
+  if (!lawApiEnabled()) return [];
+  const query = lawName.replace(/\s+/g, "");
+  const page = (n: number) => getJSON({ endpoint: "lawSearch.do", target: "eflaw", query, nw: "1", sort: "efasc", display: "100", page: String(n) }, timeoutMs);
+  const rowsOf = (d: J) => arr(rec(d["LawSearch"])["law"] as J | J[] | undefined).map(rec);
+  const first = await page(1);
+  const total = Number(txt(rec(first["LawSearch"])["totalCnt"])) || 0;
+  const rest = await Promise.all(Array.from({ length: Math.min(4, Math.ceil(total / 100)) - 1 }, (_, i) => page(i + 2).catch(() => ({}) as J)));
+  const rows = [first, ...rest].flatMap(rowsOf);
+  const named = rows.filter(r => txt(r["법령명한글"]).replace(/\s+/g, "") === query);
+  const id = txt((named.find(r => txt(r["현행연혁코드"]) === "현행") ?? named[named.length - 1] ?? {})["법령ID"]);
+  if (!id) return [];
+  const seen = new Set<string>();
+  const out: LawVersion[] = [];
+  for (const r of rows) {
+    const mst = txt(r["법령일련번호"]);
+    if (txt(r["법령ID"]) !== id || !mst || seen.has(mst)) continue;
+    seen.add(mst);
+    out.push({ mst, date: isoOf(txt(r["공포일자"])), no: txt(r["공포번호"]), kind: txt(r["제개정구분명"]) });
+  }
+  return out.filter(v => v.date).sort((a, b) => a.date.localeCompare(b.date) || Number(a.mst) - Number(b.mst));
+}
+
+/** "제34조" → "003400", "제3조의2" → "000302" (the JO parameter). */
+export const joOf = (articleNo: string) => {
+  const m = articleNo.replace(/\s+/g, "").match(/^제(\d+)조(?:의(\d+))?/);
+  return m ? `${m[1].padStart(4, "0")}${(m[2] || "0").padStart(2, "0")}` : "";
+};
+
+/**
+ * One article as it read in a given version, split into units: "p2" (제2항 본문), "p2i1" (제2항제1호 with its
+ * 목), "p0"/"p0i1" for an article without 항. Text keeps the inline <개정 …> tags (they date the older wording).
+ */
+export async function fetchArticleUnits(mst: string, articleNo: string, timeoutMs = 7000): Promise<Map<string, string> | null> {
+  const jo = joOf(articleNo);
+  if (!lawApiEnabled() || !mst || !jo) return null;
+  const data = await getJSON({ endpoint: "lawService.do", target: "law", MST: mst, JO: jo }, timeoutMs);
+  const units = arr(rec(rec(data["법령"])["조문"])["조문단위"] as J | J[] | undefined).map(rec).filter(u => txt(u["조문여부"]) !== "전문");
+  const u = units[0];
+  if (!u) return null;
+  const out = new Map<string, string>();
+  const items = (key: string, hos: J[]) => hos.forEach((h, i) => {
+    const num = Number((txt(h["호번호"]).match(/\d+/) || [String(i + 1)])[0]);
+    const mok = arr(h["목"] as J | J[] | undefined).map(rec).map(m => strip(txt(m["목내용"]))).filter(Boolean);
+    out.set(`${key}i${num}`, [strip(txt(h["호내용"])), ...mok].join(" "));
+  });
+  const hangs = arr(u["항"] as J | J[] | undefined).map(rec);
+  if (!hangs.length || (hangs.length === 1 && !txt(hangs[0]["항번호"]))) {
+    out.set("p0", strip(txt(u["조문내용"])).replace(/^제\d+조(?:의\d+)?\s*(\([^)]*\))?\s*/, ""));
+    items("p0", hangs.flatMap(h => arr(h["호"] as J | J[] | undefined).map(rec)));
+    return out;
+  }
+  const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+  hangs.forEach((h, i) => {
+    const c = CIRCLED.indexOf(txt(h["항번호"]).trim()[0]);
+    const key = `p${c >= 0 ? c + 1 : i + 1}`;
+    out.set(key, strip(txt(h["항내용"])));
+    items(key, arr(h["호"] as J | J[] | undefined).map(rec));
+  });
+  return out;
+}

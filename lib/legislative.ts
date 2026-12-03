@@ -29,7 +29,7 @@ function loadVersions(): Record<string, Version[]> | null {
   return versions ?? null;
 }
 /** 제·개정이유 prefetched at build time (scripts/build-precedents.ts); null without it (fetched at runtime instead). */
-function loadReasons(): Record<string, Reason[]> | null {
+export function loadReasons(): Record<string, Reason[]> | null {
   if (reasons === undefined) reasons = readJson<Record<string, Reason[]>>("law-reasons.json");
   return reasons ?? null;
 }
@@ -85,6 +85,32 @@ function reasonScore(text: string, articleNo: string, heading: string, terms: st
   }
   for (const t of terms) if (t.length >= 2 && text.includes(t)) s += 2 * idf(t);
   return s + (heading && text.includes(heading) ? 4 : 0);
+}
+
+/**
+ * The provisions a question turns on and the unit of each it is about: "p2" (제2항 본문) or "p2i1" (제2항제1호),
+ * "p0…" for an article without 항. Cited provisions first, then the top retrieved ones; the unit is the 항·호 the
+ * question names (Evidence.focus), else the line sharing most of its terms.
+ */
+export function focusTargets(evidence: Evidence[], terms: string[], max = 2): { chunk: Chunk; unitKey: string }[] {
+  const cands = [
+    ...evidence.filter(e => e.reason === "질문에 인용된 조문"),
+    ...evidence.filter(e => e.via === "search" && e.reason !== "질문에 인용된 조문").slice(0, 3),
+  ];
+  const out: { chunk: Chunk; unitKey: string }[] = [];
+  for (const e of cands) {
+    if (out.length >= max) break;
+    if (e.chunk.kind !== "article" || out.some(o => o.chunk.id === e.chunk.id)) continue;
+    const lines = lineMeta(e.chunk.text);
+    const f = e.focus;
+    let t = f && (f.paras.length || f.items.length)
+      ? lines.find(m => (f.paras.length ? f.paras.includes(m.para) : true) && (f.items.length ? f.items.includes(m.item) : m.item === 0))
+      : undefined;
+    if (!t) t = lines.map(m => ({ m, s: termScore(m.l, terms) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s)[0]?.m;
+    if (!t) continue;
+    out.push({ chunk: e.chunk, unitKey: `p${t.para}${t.item ? `i${t.item}` : ""}` });
+  }
+  return out;
 }
 
 export type Pick = { chunk: Chunk; date: string; kind: string; mst: string; paragraph: string; reason?: string };
