@@ -167,3 +167,16 @@ test("adjudication arbiter: a split between the text and system judges is decide
   assert.match(judgePrompt({ ...base, role: "system" }), /체계·목적 검토관/);
   assert.match(arbiterPrompt({ ...base, split: [{ label: "가", text: text.get("가")!, system: system.get("가")! }] }), /2006다81035/);
 });
+
+test("reasoning: a '…만을 의미하는지?' question is read with a neutral two-sided issue (a scope question)", async () => {
+  const { neutralFraming, isContested } = await import("../lib/reason.ts");
+  const q68 = "“지구단위계획구역 안의 대지 상호간”은 “동일한 지구단위계획구역 안에 있는 대지 상호간”의 경우만을 의미하는지?";
+  const n = neutralFraming(q68);
+  assert.match(n, /\[쟁점 정리\].*한정되는지, 아니면 그 밖의 경우도 포함되는지/);
+  const q65 = "“바닥면적”은 거실의 바닥면적만을 의미하는지, 아니면 거실 외의 용도의 바닥면적도 포함하는지?";
+  assert.equal(neutralFraming(q65), q65, "already two-sided");
+  assert.equal(neutralFraming("건폐율은 얼마인가?"), "건폐율은 얼마인가?");
+  const agree = consolidate([1, 2, 3].map(() => ({ model: "m", a: parseAnalysis({ issues: [{ label: "가", issue: "x", rules: [], elements: [], exceptions: [], method: "", basis: "문언", counter: "c", conclusion: "예", answer: "a" }] }) })));
+  assert.equal(isContested(agree, { query: q68 }), false);
+  assert.equal(isContested(agree, { query: n }), true, "the neutral statement is a scope question");
+});

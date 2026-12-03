@@ -193,14 +193,15 @@ export function judgePrompt(p: { query: string; c: Consolidated; structure?: str
 [판정 방법]
 1. 결론을 좌우하는 문언이 대상을 명시적으로 한정·배제하는지 확인한다. 명시적이면 그 문언대로 판정한다.
 2. 명시가 없으면 반대해석은 결론의 근거가 되지 않는다. 준용 관계(바꿔 읽기), 용어의 정의·근거 조문, 같은 법령 안의 다른 조문과의 체계, 규정의 취지로 판정한다.
-3. 취지만으로 명확한 문언과 다른 결론을 내지 않는다.
-4. 원문으로 어느 쪽인지 확정되지 않으면 confidence를 "낮음"으로 둔다.
+3. 결과·차별 검토: 원문이 두 가지로 읽힐 수 있으면 각 해석마다 (가) 그 해석을 따를 때 생기는 구체적 사례 하나, (나) 그 해석이 만드는 구분(예: 같은 구역/다른 구역, 해당 층/건물 전체, 공사 수반/미수반)이 그 규정의 목적(조문 자체, [입법 취지], [조문 연혁]의 개정이유가 말하는 목적)과 관련 있는 구분인지, (다) 목적과 무관한 우연한 사정에 따라 결과가 갈리거나 규정 목적에 비추어 불합리한 결과(다른 규정이 의미를 잃음, 목적과 무관한 부담)가 생기는지를 따져 consequence에 적는다. 목적과 무관한 구분을 만들거나 불합리한 결과를 낳는 해석은 택하지 않는다.
+4. 취지나 결과만으로 명확한 문언과 다른 결론을 내지 않는다.
+5. 원문으로 어느 쪽인지 확정되지 않으면 confidence를 "낮음"으로 둔다.
 
 [해석 원칙]
 ${INTERPRETATION_CANONS}
 ${p.doctrine ? `\n[법리 노트 — 여러 법령에 공통인 해석 원리]\n${p.doctrine}\n` : ""}
 [출력 JSON 형식]
-{"issues":[{"label":"가",${p.role ? `"argument":"네 역할 관점의 가장 강한 논거 2~3문장",` : ""}"conclusion":"예|아니오|조건부|판단불가","answer":"질문에 대한 한 문장 답","reason":"판정 이유 2~3문장(결론을 좌우한 문언과 근거 번호 포함)","confidence":"높음|보통|낮음"}]}
+{"issues":[{"label":"가",${p.role ? `"argument":"네 역할 관점의 가장 강한 논거 2~3문장",` : ""}"consequence":"판정 방법 3의 결과·차별 검토 2~4문장(해석마다 사례·구분의 목적 관련성·불합리 여부)","conclusion":"예|아니오|조건부|판단불가","answer":"질문에 대한 한 문장 답","reason":"판정 이유 2~3문장(결론을 좌우한 문언과 근거 번호 포함)","confidence":"높음|보통|낮음"}]}
 
 [질문]
 ${p.query}
@@ -227,7 +228,7 @@ export function arbiterPrompt(p: { query: string; c: Consolidated; split: { labe
 
 [판단 순서 — 대법원 2006다81035의 법해석 방법]
 1. 결론을 좌우하는 문언의 통상적 의미가 하나로 명확한지 본다. 문언이 대상을 명시적으로 열거·한정·배제해 다른 읽기의 여지가 없으면 그 문언대로 정한다.
-2. 문언의 통상적 의미 안에서 두 읽기가 모두 가능하면, 입법 취지와 목적, 제·개정 연혁, 같은 법의 다른 규정 및 다른 법령과의 관계, 그리고 각 해석을 따랐을 때의 결과(목적이 달성되는지, 다른 규정이 의미를 잃는지, 우연한 사정에 따라 결과가 달라지는지)로 정한다.
+2. 문언의 통상적 의미 안에서 두 읽기가 모두 가능하면, 입법 취지와 목적, 제·개정 연혁, 같은 법의 다른 규정 및 다른 법령과의 관계, 그리고 각 해석을 따랐을 때의 결과(목적이 달성되는지, 다른 규정이 의미를 잃는지, 우연한 사정에 따라 결과가 달라지는지)로 정한다. 각 의견을 따를 때의 구체적 사례와 그 의견이 만드는 구분이 규정 목적과 관련 있는지를 consequence에 적고, 목적과 무관한 구분이나 불합리한 결과를 낳는 의견은 택하지 않는다.
 3. 어느 의견이 문언의 통상적 의미를 벗어났는지 확인하고, 벗어난 의견은 택하지 않는다.
 4. 두 의견이 모두 원문에 근거가 있어 우열이 분명하지 않으면 confidence를 "낮음"으로 둔다.
 
@@ -235,7 +236,7 @@ export function arbiterPrompt(p: { query: string; c: Consolidated; split: { labe
 ${INTERPRETATION_CANONS}
 
 [출력 JSON 형식]
-{"issues":[{"label":"가","conclusion":"예|아니오|조건부|판단불가","answer":"질문에 대한 한 문장 답","reason":"어느 의견을 왜 택했는지 2~3문장(결론을 좌우한 문언과 근거 번호 포함)","confidence":"높음|보통|낮음"}]}
+{"issues":[{"label":"가","consequence":"두 의견 각각의 결과·차별 검토 2~4문장","conclusion":"예|아니오|조건부|판단불가","answer":"질문에 대한 한 문장 답","reason":"어느 의견을 왜 택했는지 2~3문장(결론을 좌우한 문언과 근거 번호 포함)","confidence":"높음|보통|낮음"}]}
 
 [질문]
 ${p.query}
@@ -360,6 +361,17 @@ export function contestedIssues(c: Consolidated, ctx: ContestContext = {}) {
   // A scope or permission question is where reading the text literally most often fails (both a literal 아니오
   // and a literal 예): it always goes to the judges.
   return c.issues.filter(i => !i.agree || /반대해석/.test(i.basis || "") || structural || scope);
+}
+/**
+ * A question that asks only whether a phrase means "only" the narrower case ("…만을 의미하는지?", with no
+ * "아니면" alternative) presupposes one reading; LLM answers shift with such framing. The reasoning and judging
+ * steps get the question with a neutral two-sided statement of the issue appended (which is a scope question,
+ * so it goes to the judges like any other).
+ */
+export function neutralFraming(query: string): string {
+  const q = query.slice(0, 1500);
+  if (!/만을?\s*(의미하|말하|가리키|뜻하)는지/.test(q) || /아니면/.test(q)) return query;
+  return `${query}\n[쟁점 정리] 이 질문은 해당 문구가 질문에 적힌 좁은 경우에 한정되는지, 아니면 그 밖의 경우도 포함되는지를 묻는다. 질문의 표현은 어느 쪽도 전제하지 않으므로 두 해석을 같은 무게로 검토한다.`;
 }
 export function isContested(c: Consolidated | null, ctx: ContestContext = {}): boolean {
   return !!c && contestedIssues(c, ctx).length > 0;
