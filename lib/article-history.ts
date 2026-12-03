@@ -111,60 +111,58 @@ const unitsAt = (mst: string, articleNo: string) => {
 };
 
 /**
- * The changes of one unit (항 or 호) of an article, newest version first in, oldest out. `rounds` bounds how far
- * back the tags are followed; `asOf` drops amendments after it (evaluation).
+ * The changes of one unit (항 or 호) of an article, walking back from the current version. Each earlier change
+ * is found by a k-ary search over the versions (the unit reads the same from a change until the next one), so
+ * a law with ~200 versions needs about three parallel rounds per change. Amendment tags are not needed: newer
+ * versions of the API leave them out. `asOf` drops amendments after it (evaluation).
  */
-export async function unitHistory(chunk: Chunk, unitKey: string, terms: string[], opts: { asOf?: string; rounds?: number } = {}): Promise<ArticleChange[]> {
-  const versions = await versionsOf(chunk.lawName);
-  if (versions.length < 2) return [];
+export async function unitHistory(chunk: Chunk, unitKey: string, terms: string[], opts: { asOf?: string; maxChanges?: number; probes?: number } = {}): Promise<ArticleChange[]> {
+  const all = await versionsOf(chunk.lawName);
   // Before the last 전부개정 the articles were numbered differently: the history stops there.
-  const full = [...versions].reverse().find(v => v.kind === "전부개정" || v.kind === "제정");
-  const floor = full?.date ?? "0000";
-  const latest = [...versions].reverse().find(v => !opts.asOf || v.date <= opts.asOf);
-  if (!latest) return [];
-  const cur = await unitsAt(latest.mst, chunk.articleNo);
-  const start = cur?.get(unitKey);
-  if (!cur || !start) return [];
-  const leadOf = (units: Map<string, string>, key: string) => (key.includes("i") ? units.get(key.split("i")[0]) ?? "" : "");
-  const after = (d: string) => [...versions].reverse().find(v => v.date <= d);
-  const before = (d: string) => [...versions].reverse().find(v => v.date < d);
-
+  const fullIdx = all.map(v => v.kind).lastIndexOf("전부개정");
+  const vs = all.slice(Math.max(0, fullIdx)).filter(v => !opts.asOf || v.date <= opts.asOf);
+  if (vs.length < 2) return [];
+  const at = async (i: number, key: string, text: string) => {
+    const units = await unitsAt(vs[i].mst, chunk.articleNo);
+    return units ? follow(units, key, text) : undefined; // undefined: not fetched; null: unit absent
+  };
+  const cur = await at(vs.length - 1, unitKey, "");
+  const curUnits = await unitsAt(vs[vs.length - 1].mst, chunk.articleNo);
+  const start = curUnits?.get(unitKey);
+  if (!cur && !start) return [];
   const changes: ArticleChange[] = [];
-  // The corpus copy of the current text carries the amendment tags the API's current version may leave out.
-  let key = unitKey, text = `${start} ${corpusTags(chunk.text, unitKey)}`, lead = leadOf(cur, unitKey), upto = latest.date;
-  for (let round = 0; round < (opts.rounds ?? 3); round++) {
-    const dates = tagDates(`${text} ${lead}`).filter(d => d < upto && d > floor && (!opts.asOf || d <= opts.asOf));
-    // The state as it stands is the one after the newest of these dates; one more state precedes the oldest.
-    if (!dates.length) break;
-    const states = [...dates.map(d => after(d)), before(dates[0])].filter((v): v is LawVersion => !!v);
-    const fetched = await Promise.all(states.map(v => unitsAt(v.mst, chunk.articleNo)));
-    // Walk from newest to oldest (after the newest date, …, after the oldest, just before it), following the unit.
-    const order = [...dates.map(d => after(d)).reverse(), before(dates[0])];
-    let nextKey = key, nextText = text;
-    const seq: { v: LawVersion; key: string; text: string; units: Map<string, string> }[] = [];
-    for (const v of order) {
-      const units = v ? fetched[states.indexOf(v)] : null;
-      if (!v || !units || seq.some(x => x.v.mst === v.mst)) continue;
-      const f = follow(units, nextKey, nextText);
-      if (!f) { seq.push({ v, key: nextKey, text: "", units }); break; }
-      seq.push({ v, key: f.key, text: f.text, units });
-      nextKey = f.key; nextText = f.text;
+  let key = unitKey, text = start ?? "", hi = vs.length - 1;
+  const probes = opts.probes ?? 7;
+  for (let n = 0; n < (opts.maxChanges ?? 3) && hi > 0; n++) {
+    // Invariant: version hi reads the same as `text`; find the earliest version in [lo, hi] that still does.
+    let lo = 0;
+    const loState = await at(0, key, text);
+    if (loState && !substantive(loState.text, text)) break; // unchanged since the oldest version considered
+    let loText = loState === null ? "" : loState?.text ?? "", loKey = loState?.key ?? key;
+    while (hi - lo > 1) {
+      const step = (hi - lo) / (probes + 1);
+      const idx = [...new Set(Array.from({ length: probes }, (_, k) => Math.round(lo + step * (k + 1))))].filter(i => i > lo && i < hi);
+      if (!idx.length) break;
+      const states = await Promise.all(idx.map(i => at(i, key, text)));
+      // The last probe that differs moves lo up; the first probe after it that is the same moves hi down.
+      let newLo = lo, newHi = hi;
+      idx.forEach((i, k) => {
+        const st = states[k];
+        if (st === undefined) return;
+        const same = !!st && !substantive(st.text, text);
+        if (!same && i > newLo) { newLo = i; loText = st ? st.text : ""; loKey = st ? st.key : key; }
+      });
+      idx.forEach((i, k) => { const st = states[k]; if (st && !substantive(st.text, text) && i > newLo && i < newHi) newHi = i; });
+      if (newLo === lo && newHi === hi) break;
+      lo = newLo; hi = newHi;
     }
-    // seq runs newest first; compare each state with the one before it in time.
-    seq.reverse();
-    let prev: (typeof seq)[number] | null = null;
-    for (const s of seq) {
-      if (prev && prev.v.mst !== s.v.mst && s.text) {
-        if (!prev.text) changes.push({ chunk, unitKey: s.key, date: s.v.date, no: s.v.no, mst: s.v.mst, kind: "신설", before: "", after: s.text, score: 0 });
-        else if (substantive(prev.text, s.text)) changes.push({ chunk, unitKey: s.key, date: s.v.date, no: s.v.no, mst: s.v.mst, kind: "개정", before: prev.text, after: s.text, score: 0 });
-      }
-      prev = s;
-    }
-    const oldest = seq[0];
-    if (!oldest || !oldest.text) break;
-    key = oldest.key; text = oldest.text; lead = leadOf(oldest.units, oldest.key); upto = oldest.v.date;
+    if (lo === 0 && loState === undefined) break; // the oldest state could not be read: no claim about it
+    const v = vs[hi];
+    changes.push({ chunk, unitKey: key, date: v.date, no: v.no, mst: v.mst, kind: loText ? "개정" : "신설", before: loText, after: text, score: 0 });
+    if (!loText) break; // the unit did not exist before: nothing older to follow
+    // The state before this change becomes the text to trace further back.
+    key = loKey; text = loText; hi = lo;
   }
-  // Score: how much changed, and whether the changed words are the question's.
   const seen = new Set<string>();
   return changes.filter(c => !seen.has(c.mst) && seen.add(c.mst)).map(c => {
     const span = changedSpan(c.before, c.after);
