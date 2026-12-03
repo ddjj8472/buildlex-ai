@@ -13,7 +13,8 @@ import { NextRequest } from "next/server";
 import { findPrecedents } from "@/lib/precedent";
 import { precedentIndexInfo } from "@/lib/precedent-index";
 import { ruleAnalysis } from "@/lib/analyze-rules";
-import { fetchArticleUnits, interpretationDetail, lawVersionList, listInterpretationsPage } from "@/lib/law-api";
+import { fetchArticleUnits, fetchLawReasons, interpretationDetail, lawVersionList, listInterpretationsPage } from "@/lib/law-api";
+import { excerptReasons } from "@/lib/legislative";
 import { loadNational } from "@/lib/corpus";
 import { articleHistoryLines, unitHistory } from "@/lib/article-history";
 
@@ -80,6 +81,10 @@ export async function GET(req: NextRequest) {
     }
     const changes = await unitHistory(chunk, p.get("unit") || "p1", terms, { asOf: p.get("asof") || undefined });
     return Response.json({ ms: Date.now() - t0, changes: changes.map(({ chunk: _c, ...c }) => c) });
+  }
+  if (kind === "reasons") {
+    const paras = await fetchLawReasons(p.get("mst") || "", 15000).catch(e => [`ERR ${e}`]);
+    return Response.json({ n: paras.length, paras: paras.map(x => x.slice(0, 300)), excerpt: excerptReasons(paras, p.get("art") || "제1조", (p.get("terms") || "").split(",").filter(Boolean), 320) });
   }
   if (kind === "index") {
     const f = path.join(process.cwd(), "data", "index", "law-reasons.json");
