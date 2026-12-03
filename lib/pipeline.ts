@@ -7,7 +7,7 @@ import { fetchAppendix, lawApiEnabled, searchInterpretations } from "./law-api.t
 import { FALLBACK_MODELS, FAST_MODEL, MODEL, STRONG_MODELS, generateJSON, hasLLM, isMock, streamText, strongOnly, withStrongModels } from "./llm.ts";
 import { parseCitations, missingLaws } from "./cite.ts";
 import { formatDoctrines, matchDoctrines } from "./doctrine.ts";
-import { consolidate, contestedIssues, limitOnlyIssues, arbiterPrompt, formatAnalysis, ground, isContested, judgePrompt, mergeJudgments, parseJudgment, type Judgment, needsReasoning, parseAnalysis, reasonPrompt, type Consolidated } from "./reason.ts";
+import { consolidate, contestedIssues, arbiterPrompt, formatAnalysis, ground, isContested, judgePrompt, mergeJudgments, parseJudgment, type Judgment, needsReasoning, parseAnalysis, reasonPrompt, type Consolidated } from "./reason.ts";
 import { analyzeStructure } from "./structure.ts";
 import { findPrecedents } from "./precedent.ts";
 import { loadPrecedentIndex } from "./precedent-index.ts";
@@ -398,7 +398,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
   let reasoning: Consolidated | null = null;
   if (hasLLM() && !isMock() && needsReasoning(input.query) && elapsed() < 24000 + shift) {
     const r = await stage(emit, "reason", () => runReasoning(input.query, evidence, interpretations, doctrine, structure(), input.signal, () => elapsed() - shift),
-      ({ c, errors }) => [c ? `독립 분석 ${c.runs}개 · ${c.issues.every(i => i.agree) ? "결론 일치" : "엇갈림"}${c.issues.some(i => /반대해석/.test(i.basis || "")) ? " · 반대해석 근거" : ""}${limitOnlyIssues(c, { query: input.query, structure: structure() }).length ? " · 완화 연혁과 다른 한정" : ""}${isContested(c, { query: input.query, structure: structure() }) ? " → 판정 모델로 검토" : ""}${c.issues.some(i => i.dropped.length) ? " · 근거 없는 조건 제외" : ""}` : "분석 실패", errors.length ? `(${errors.join(" | ")})` : ""].filter(Boolean).join(" ")).catch(() => null);
+      ({ c, errors }) => [c ? `독립 분석 ${c.runs}개 · ${c.issues.every(i => i.agree) ? "결론 일치" : "엇갈림"}${c.issues.some(i => /반대해석/.test(i.basis || "")) ? " · 반대해석 근거" : ""}${isContested(c, { query: input.query, structure: structure() }) ? " → 판정 모델로 검토" : ""}${c.issues.some(i => i.dropped.length) ? " · 근거 없는 조건 제외" : ""}` : "분석 실패", errors.length ? `(${errors.join(" | ")})` : ""].filter(Boolean).join(" ")).catch(() => null);
     reasoning = r?.c ?? null;
     if (reasoning && isContested(reasoning, { query: input.query, structure: structure() }) && elapsed() < 40000 + shift) {
       const t = Date.now();

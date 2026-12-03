@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   let precedents: string[] = [], structure = "";
   const emit = (e: StreamEvent) => {
     const x = e as unknown as Record<string, unknown>;
-    if (e.type === "stage" && x.status !== "running") { const id = String(x.id), v = `${x.status}${x.detail ? `: ${x.detail}` : ""}`; stages[id] = stages[id] ? `${stages[id]} / ${v}` : v; }
+    if (e.type === "stage" && x.status !== "running") stages[String(x.id)] = `${x.status}${x.detail ? `: ${x.detail}` : ""}`;
     else if (e.type === "delta") answer += e.text;
     else if (e.type === "reset") answer = "";
     else if (e.type === "done") answer = e.answer || answer;
