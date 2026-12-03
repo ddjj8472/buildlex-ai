@@ -46,9 +46,12 @@ export async function GET(req: NextRequest) {
     return Response.json(JSON.parse(JSON.stringify(d).replace(/OC=[^&"]*/g, "OC=")));
   }
   // Any other list/detail of the same API (e.g. target=molitCgmExpc, 중앙부처 1차 해석), for probing its shape.
+  // Every other query parameter is passed through as is (MST, JO, nw, …); shape=1 returns only the structure.
   if (kind === "raw") {
-    const d = await get({ endpoint: p.get("endpoint") || "lawSearch.do", target: p.get("target") || "expc", ...(p.get("query") ? { query: p.get("query")! } : {}), ...(p.get("id") ? { ID: p.get("id")! } : {}), display: p.get("display") || "3", page: p.get("page") || "1" });
-    return Response.json(JSON.parse(JSON.stringify(d).replace(/OC=[^&"]*/g, "OC=")));
+    const extra = Object.fromEntries([...p.entries()].filter(([k]) => !["kind", "endpoint", "target", "query", "id", "shape"].includes(k)));
+    const d = await get({ endpoint: p.get("endpoint") || "lawSearch.do", target: p.get("target") || "expc", ...(p.get("query") ? { query: p.get("query")! } : {}), ...(p.get("id") ? { ID: p.get("id")! } : {}), ...(p.get("endpoint") === "lawService.do" ? {} : { display: "3", page: "1" }), ...extra });
+    const clean = JSON.parse(JSON.stringify(d).replace(/OC=[^&"]*/g, "OC="));
+    return Response.json(p.get("shape") === "1" ? shape(clean) : clean);
   }
   if (kind === "expcd") return Response.json(shape(await get({ endpoint: "lawService.do", target: "expc", ID: p.get("id") || "" })));
   if (kind === "law") {
