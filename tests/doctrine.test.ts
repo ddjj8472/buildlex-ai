@@ -19,7 +19,7 @@ test("법리 노트: only general principles remain, none sourced from an evalua
 
 test("법리 노트 and canons carry no answer to an evaluated question", () => {
   // The removed answer keys and the case-specific wording that was in the canons.
-  const banned = [/리모델링/, /현장관리인/, /대피공간/, /도시계획시설|도시·군계획시설/, /비도시지역/, /제19조제1항/, /건축하거나 대수선하는 경우/, /제11조·제14조/];
+  const banned = [/리모델링/, /현장관리인/, /대피공간/, /도시계획시설|도시·군계획시설/, /비도시지역/, /제19조제1항/, /건축하거나 대수선하는 경우/, /제11조·제14조/, /지구단위계획구역/, /대지 상호간/, /직통계단/];
   const text = `${INTERPRETATION_CANONS}\n${DOCTRINES.map(d => d.text).join("\n")}`;
   for (const r of banned) assert.doesNotMatch(text, r);
 });
