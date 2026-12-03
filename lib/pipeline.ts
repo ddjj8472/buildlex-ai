@@ -264,6 +264,9 @@ function* mockAnswer(evidence: Evidence[], analysis: QueryAnalysis): Generator<s
   for (const piece of text.match(/[\s\S]{1,24}/g) || []) yield piece;
 }
 
+/** Words of the phrases a question quotes (“지구단위계획구역 안의 대지 상호간”): the wording it turns on. */
+const quotedWords = (q: string) => [...new Set([...q.matchAll(/[“"']([^”"']{2,60})[”"']/g)].flatMap(m => [m[1], ...m[1].split(/\s+/)]).filter(w => w.length >= 2))];
+
 export function runPipeline(input: AskInput, emit: Emit): Promise<void> {
   return withStrongModels(!!input.strongOnly, () => runPipelineInner(input, emit));
 }
@@ -356,7 +359,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
     : Promise.resolve([] as string[]);
   // 조문 연혁: how the focus provision read before each amendment that changed it, and why (lib/article-history.ts).
   const history = needsReasoning(input.query)
-    ? articleHistory(evidence, analysis.legalTerms, { asOf: input.asOf }).catch(e => { warnings.push(`조문 연혁 조회 실패: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`); return { lines: [] as string[], covered: [] as string[] }; })
+    ? articleHistory(evidence, [...analysis.legalTerms, ...quotedWords(input.query)], { asOf: input.asOf }).catch(e => { warnings.push(`조문 연혁 조회 실패: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`); return { lines: [] as string[], covered: [] as string[] }; })
     : Promise.resolve({ lines: [] as string[], covered: [] as string[] });
   // 해석례: for judgment questions, similar precedents by meaning (lib/precedent.ts), with their 이유.
   if ((lawApiEnabled() || loadPrecedentIndex()) && needsReasoning(input.query)) {
