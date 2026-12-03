@@ -20,12 +20,26 @@ const OUT_DIR = path.join(process.cwd(), "data", "index");
 const CACHE_DIR = path.join(process.cwd(), ".next", "cache", "buildlex-expc");
 const VERSION = 1;
 const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
-const DEADLINE = Date.now() + Number(process.env.BUILDLEX_EXPC_BUDGET_MS || 25 * 60 * 1000);
+const DEADLINE = Date.now() + Number(process.env.BUILDLEX_EXPC_BUDGET_MS || 35 * 60 * 1000);
 
 export const QUERIES = [
+  // 건축 핵심 법령
   "건축법", "국토의 계획 및 이용에 관한 법률", "주차장법", "건축물관리법", "녹색건축물 조성 지원법",
   "건축물의 피난", "건축물의 설비기준", "건축물의 구조기준", "도시ㆍ군계획시설의 결정", "도시계획시설의 결정", "건축사법",
+  // 색인(data/law-list.ts)에 있는 나머지 관계 법령 — 안건명 검색어(부분 일치, 옛 법령명 포함)
+  "건축물대장", "건축기본법", "건축서비스산업", "건축물의 분양", "건축자산",
+  "주택법", "주택건설기준", "주택건설촉진법", "공동주택관리법", "집합건물의 소유 및 관리에 관한 법률",
+  "편의증진", "소방시설", "화재의 예방", "승강기", "실내공기질",
+  "경관법", "도시 및 주거환경정비법", "빈집 및 소규모주택", "개발제한구역", "도시공원", "산지관리법", "농지법",
+  "교육환경", "학교보건법", "옥외광고물", "도로법", "사도법", "도로의 구조", "하수도법", "공간정보의 구축", "산업집적활성화",
+  "건설기술", "건설산업기본법", "기술사법", "국가기술자격법", "시설물의 안전", "지하안전", "산업안전보건", "진동관리법", "대기환경보전법",
+  "행정기본법", "행정절차법", "지방자치법",
 ];
+
+// Stored text per case. The prompts use at most 질의 500 · 회답 600 · 이유 900 characters, and the r-passage
+// embeds 이유 up to 1,200; the rest is cut so a few thousand cases stay small enough to ship with the functions.
+const MAX = { q: 1200, a: 1000, r: 2000 };
+const trim = (c: Case): Case => ({ ...c, q: c.q.slice(0, MAX.q), a: c.a.slice(0, MAX.a), r: c.r.slice(0, MAX.r) });
 
 type Case = { id: string; no: string; title: string; date: string; asker: string; q: string; a: string; r: string };
 
@@ -44,7 +58,7 @@ async function pool<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>, de
   return out;
 }
 
-type Meta = { version: number; builtAt: string; complete?: boolean; dim: number; cases: Case[]; rows: number[]; parts: string[]; scales: number[] };
+type Meta = { version: number; builtAt: string; complete?: boolean; scope?: string[]; dim: number; cases: Case[]; rows: number[]; parts: string[]; scales: number[] };
 
 function readCache(): { meta: Meta; bin: Int8Array } | null {
   try {
@@ -55,9 +69,10 @@ function readCache(): { meta: Meta; bin: Int8Array } | null {
   } catch { return null; }
 }
 
-/** A complete cache younger than MAX_AGE_MS is used as is. */
+/** A complete cache younger than MAX_AGE_MS, built for the same QUERIES, is used as is. */
 function copyCached(prev: ReturnType<typeof readCache>): boolean {
   if (!prev?.meta.complete || Date.now() - Date.parse(prev.meta.builtAt) > MAX_AGE_MS) return false;
+  if ((prev.meta.scope ?? []).join("|") !== QUERIES.join("|")) { log("scope changed — collecting the new queries"); return false; }
   fs.mkdirSync(OUT_DIR, { recursive: true });
   for (const f of ["expc.json", "expc.bin"]) fs.copyFileSync(path.join(CACHE_DIR, f), path.join(OUT_DIR, f));
   log(`cache hit (${prev.meta.builtAt}, ${prev.meta.cases.length} cases)`);
@@ -99,10 +114,10 @@ async function main() {
   let done = 0;
   const cases = (await pool(heads, 6, async h => {
     const o = old.get(h.id);
-    if (o?.q && o.r) return { ...h, q: o.c.q, a: o.c.a, r: o.c.r };
+    if (o?.q && o.r) return trim({ ...h, q: o.c.q, a: o.c.a, r: o.c.r });
     const d = await retry(() => interpretationDetail(h.id, 15000)).catch(() => null);
     if (++done % 100 === 0) log(`details ${done}/${heads.length}`);
-    return d && (d.question || d.answer) ? { ...h, q: d.question.slice(0, 1500), a: d.answer.slice(0, 1500), r: d.reason.slice(0, 4000) } : null;
+    return d && (d.question || d.answer) ? trim({ ...h, q: d.question, a: d.answer, r: d.reason }) : null;
   })).filter((c): c is Case => !!c);
   log(`details ok: ${cases.length}/${heads.length}`);
 
@@ -143,16 +158,22 @@ const REASON_LAWS = ["건축법", "건축법시행령", "건축법시행규칙",
 async function buildReasons() {
   if (!lawApiEnabled()) return;
   const cache = path.join(CACHE_DIR, "law-reasons.json");
-  if (process.env.BUILDLEX_EXPC_FORCE !== "1" && fs.existsSync(cache) && Date.now() - fs.statSync(cache).mtimeMs < 30 * 24 * 3600 * 1000) {
+  const versions = JSON.parse(fs.readFileSync(path.join(OUT_DIR, "law-versions.json"), "utf8")) as Record<string, { date: string; mst: string; kind: string }[]>;
+  // A cache cut short by an earlier build (some laws missing) is completed, not reused as is.
+  const prev = fs.existsSync(cache) ? (JSON.parse(fs.readFileSync(cache, "utf8")) as Record<string, { date: string; mst: string; kind: string; text: string }[]>) : {};
+  const missing = REASON_LAWS.filter(k => versions[k]?.length && !prev[k]?.length);
+  if (process.env.BUILDLEX_EXPC_FORCE !== "1" && fs.existsSync(cache) && !missing.length && Date.now() - fs.statSync(cache).mtimeMs < 30 * 24 * 3600 * 1000) {
     fs.copyFileSync(cache, path.join(OUT_DIR, "law-reasons.json"));
     log("law-reasons cache hit");
     return;
   }
-  const versions = JSON.parse(fs.readFileSync(path.join(OUT_DIR, "law-versions.json"), "utf8")) as Record<string, { date: string; mst: string; kind: string }[]>;
+  if (missing.length) log(`law-reasons: completing ${missing.join(", ")}`);
+  const have = new Map(Object.values(prev).flat().map(r => [r.mst, r.text]));
   // 타법개정 reasons describe the other law, so only this law's own amendments are fetched.
   const jobs = REASON_LAWS.flatMap(k => (versions[k] || []).filter(v => /일부개정|전부개정|제정/.test(v.kind) && v.date >= "2000-01-01").map(v => ({ k, ...v })));
   let n = 0;
   const got = await pool(jobs, 4, async j => {
+    if (have.get(j.mst)) return { ...j, text: have.get(j.mst)! };
     const paras = await retry(() => fetchLawReasons(j.mst, 30000), 2).catch(() => [] as string[]);
     if (++n % 50 === 0) log(`reasons ${n}/${jobs.length}`);
     return { ...j, text: paras.join("\n").slice(0, 12000) };
