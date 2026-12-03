@@ -41,5 +41,10 @@ export async function GET(req: NextRequest) {
   };
   await runPipeline({ query: c.question.slice(0, 1500), evalMode: "none", holdout: [c.title], holdoutNos: [c.no], noDoctrine: true, asOf: req.nextUrl.searchParams.get("asof") === "1" ? iso(c.date) : undefined, strongOnly: req.nextUrl.searchParams.get("lite") !== "1", signal: req.signal }, emit)
     .catch(e => { error = e instanceof Error ? e.message : String(e); });
+  // brief=1: the conclusion section, the reasoning stage and whether 조문 연혁 was attached — for batch runs.
+  if (req.nextUrl.searchParams.get("brief") === "1") {
+    const concl = (answer.split(/\n## /)[0] || "").replace(/^## 결론\s*/, "").replace(/\s+/g, " ").slice(0, 420);
+    return Response.json({ i: Number(req.nextUrl.searchParams.get("i")), no: c.no, ms: Date.now() - t, reason: stages.reason || "", hist: (String(structure).match(/\[조문 연혁\]/g) || []).length, error, concl, gold: c.answer.replace(/\s+/g, " ").slice(0, 300) });
+  }
   return Response.json({ i: Number(req.nextUrl.searchParams.get("i")), no: c.no, ms: Date.now() - t, stages, precedents, structure, warnings, error, answer, gold: c.answer });
 }
