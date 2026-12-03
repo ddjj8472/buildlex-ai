@@ -201,3 +201,7 @@ export async function fetchArticleUnits(mst: string, articleNo: string, timeoutM
   });
   return out;
 }
+
+/** Raw list / detail calls (cached like the rest), for callers that read other targets. */
+export const lawSearchJSON = (params: Record<string, string>, timeoutMs = 8000) => getJSON({ endpoint: "lawSearch.do", ...params }, timeoutMs);
+export const lawServiceJSON = (params: Record<string, string>, timeoutMs = 8000) => getJSON({ endpoint: "lawService.do", ...params }, timeoutMs);

@@ -15,6 +15,8 @@ import { precedentIndexInfo } from "@/lib/precedent-index";
 import { ruleAnalysis } from "@/lib/analyze-rules";
 import { fetchArticleUnits, fetchLawReasons, interpretationDetail, lawVersionList, listInterpretationsPage } from "@/lib/law-api";
 import { excerptReasons } from "@/lib/legislative";
+import { liveLawEvidence } from "@/lib/live-law";
+import { missingLaws } from "@/lib/cite";
 import { loadNational } from "@/lib/corpus";
 import { articleHistoryLines, unitHistory } from "@/lib/article-history";
 
@@ -85,6 +87,14 @@ export async function GET(req: NextRequest) {
   if (kind === "reasons") {
     const paras = await fetchLawReasons(p.get("mst") || "", 15000).catch(e => [`ERR ${e}`]);
     return Response.json({ n: paras.length, paras: paras.map(x => x.slice(0, 300)), excerpt: excerptReasons(paras, p.get("art") || "제1조", (p.get("terms") || "").split(",").filter(Boolean), 320) });
+  }
+  // 미수록 법령 실시간 조회 for a question (?kind=live&q=… or &i=N for an evaluation case).
+  if (kind === "live") {
+    const q = p.get("q") || (p.get("i") ? (JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests", "minwon.json"), "utf8")) as { question: string }[])[Number(p.get("i"))]?.question || "" : "");
+    const absent = missingLaws(q, new Set(loadNational().laws.keys()));
+    const t0 = Date.now();
+    const r = await liveLawEvidence(q, absent);
+    return Response.json({ ms: Date.now() - t0, absent, found: r.found, chunks: r.chunks.map(c => ({ id: c.id, lawName: c.lawName, articleNo: c.articleNo, heading: c.heading, text: c.text.slice(0, 300) })) });
   }
   if (kind === "index") {
     const f = path.join(process.cwd(), "data", "index", "law-reasons.json");

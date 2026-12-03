@@ -66,3 +66,10 @@ test("조문 연혁: a citation down to the 호 comes before a bare article cite
   assert.equal(t[0].chunk.id, "건축법시행령#6");
   assert.equal(t[0].unitKey, "p1i6");
 });
+
+test("미수록 법령: the articles cited right after the law's name", async () => {
+  const { citedArticles } = await import("../lib/live-law.ts");
+  const q = "「담배사업법」 제16조제1항 및 제2항에 따라 … 「건축법」 제79조제1항에 따른 처분 … 「담배사업법 시행규칙」 제7조의3제2항제2호의 기준";
+  assert.deepEqual(citedArticles(q, "담배사업법"), ["제16조"]);
+  assert.deepEqual(citedArticles(q, "담배사업법 시행규칙"), ["제7조의3"]);
+});

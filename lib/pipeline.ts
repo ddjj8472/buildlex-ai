@@ -13,6 +13,7 @@ import { findPrecedents } from "./precedent.ts";
 import { loadPrecedentIndex } from "./precedent-index.ts";
 import { legislativePurpose } from "./legislative.ts";
 import { articleHistory } from "./article-history.ts";
+import { liveLawEvidence } from "./live-law.ts";
 import { answerPrompt, analysisPrompt, formatEvidence, evaluationPrompt, rerankPrompt, type Note, type Turn } from "./prompts.ts";
 import { hybridSearch, type Reranker } from "./search.ts";
 
@@ -297,8 +298,10 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
   // lacks are flagged so the answer does not fill them in from model memory.
   const lawKeys = new Set(loadNational().laws.keys());
   const cited = parseCitations(input.query, lawKeys);
-  const absent = missingLaws(input.query, lawKeys);
-  if (absent.length) warnings.push(`질문에 나온 ${absent.slice(0, 3).map(n => `「${n}」`).join(", ")}은(는) 검색 색인에 원문이 없어 해당 내용은 원문 확인이 필요합니다.`);
+  // Laws outside the index: their cited provisions (and the 시행령·시행규칙 articles implementing them) are fetched
+  // from law.go.kr during the expand stage; only those that could not be read keep the "원문 없음" warning.
+  let absent = missingLaws(input.query, lawKeys);
+  const live = absent.length ? liveLawEvidence(input.query, absent) : Promise.resolve({ chunks: [], found: [] as string[] });
 
   const retrieve = async (a: QueryAnalysis) => {
     const [{ evidence, debug }, interp] = await Promise.all([
@@ -326,6 +329,14 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
       if (body) { e.chunk = { ...e.chunk, text: `[${e.chunk.articleNo}] ${e.chunk.heading}\n${body}` }; fetched++; }
       else warnings.push(`${e.chunk.lawName} ${e.chunk.articleNo} 본문은 원문(첨부) 확인이 필요합니다.`);
     }
+    const fromApi = await live;
+    if (fromApi.chunks.length) {
+      let n = Math.max(0, ...evidence.map(e => e.n));
+      for (const chunk of fromApi.chunks) if (!evidence.some(e => e.chunk.id === chunk.id)) evidence.push({ n: ++n, chunk, score: 0, via: "expand", reason: "질문에 나온 미수록 법령(법제처 실시간 조회)" });
+      warnings.push(`${fromApi.found.slice(0, 3).map(x => `「${x}」`).join(", ")}은(는) 검색 색인에 없어 법제처에서 실시간으로 조회한 조문을 근거로 썼습니다.`);
+      absent = absent.filter(a => !fromApi.found.includes(a));
+    }
+    if (absent.length) warnings.push(`질문에 나온 ${absent.slice(0, 3).map(n => `「${n}」`).join(", ")}은(는) 검색 색인에 원문이 없어 해당 내용은 원문 확인이 필요합니다.`);
     if (!effRegion && analysis.missing.some(m => m.includes("지역"))) warnings.push("지역이 지정되지 않아 조례를 검색하지 않았습니다.");
     const laws = loadNational().laws;
     const pending = [...new Set(evidence.map(e => laws.get(e.chunk.lawKey)).filter(l => l?.upcoming).map(l => `${l!.lawName}(${formatDate(l!.upcoming!)} 시행)`))];
