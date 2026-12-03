@@ -7,7 +7,7 @@ import { fetchAppendix, lawApiEnabled, searchInterpretations } from "./law-api.t
 import { FALLBACK_MODELS, FAST_MODEL, MODEL, STRONG_MODELS, generateJSON, hasLLM, isMock, streamText, strongOnly, withStrongModels } from "./llm.ts";
 import { parseCitations, missingLaws } from "./cite.ts";
 import { formatDoctrines, matchDoctrines } from "./doctrine.ts";
-import { consolidate, contestedIssues, neutralFraming, arbiterPrompt, formatAnalysis, ground, isContested, judgePrompt, mergeJudgments, parseJudgment, type Judgment, needsReasoning, parseAnalysis, reasonPrompt, type Consolidated } from "./reason.ts";
+import { consolidate, contestedIssues, arbiterPrompt, formatAnalysis, ground, isContested, judgePrompt, mergeJudgments, parseJudgment, type Judgment, needsReasoning, parseAnalysis, reasonPrompt, type Consolidated } from "./reason.ts";
 import { analyzeStructure } from "./structure.ts";
 import { findPrecedents } from "./precedent.ts";
 import { loadPrecedentIndex } from "./precedent-index.ts";
@@ -396,16 +396,14 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
   // 4. 법리 분석 — independent syllogistic analyses vote; ungrounded conditions are dropped (lib/reason.ts).
   //    Contested issues are then adjudicated by a stronger model, which may take up to JUDGE_BUDGET_MS more.
   let reasoning: Consolidated | null = null;
-  // Reasoning and judging read a "…만을 의미하는지?" question with a neutral two-sided statement of the issue.
-  const rq = neutralFraming(input.query);
   if (hasLLM() && !isMock() && needsReasoning(input.query) && elapsed() < 24000 + shift) {
-    const r = await stage(emit, "reason", () => runReasoning(rq, evidence, interpretations, doctrine, structure(), input.signal, () => elapsed() - shift),
-      ({ c, errors }) => [c ? `독립 분석 ${c.runs}개 · ${c.issues.every(i => i.agree) ? "결론 일치" : "엇갈림"}${c.issues.some(i => /반대해석/.test(i.basis || "")) ? " · 반대해석 근거" : ""}${isContested(c, { query: rq, structure: structure() }) ? " → 판정 모델로 검토" : ""}${c.issues.some(i => i.dropped.length) ? " · 근거 없는 조건 제외" : ""}` : "분석 실패", errors.length ? `(${errors.join(" | ")})` : ""].filter(Boolean).join(" ")).catch(() => null);
+    const r = await stage(emit, "reason", () => runReasoning(input.query, evidence, interpretations, doctrine, structure(), input.signal, () => elapsed() - shift),
+      ({ c, errors }) => [c ? `독립 분석 ${c.runs}개 · ${c.issues.every(i => i.agree) ? "결론 일치" : "엇갈림"}${c.issues.some(i => /반대해석/.test(i.basis || "")) ? " · 반대해석 근거" : ""}${isContested(c, { query: input.query, structure: structure() }) ? " → 판정 모델로 검토" : ""}${c.issues.some(i => i.dropped.length) ? " · 근거 없는 조건 제외" : ""}` : "분석 실패", errors.length ? `(${errors.join(" | ")})` : ""].filter(Boolean).join(" ")).catch(() => null);
     reasoning = r?.c ?? null;
-    if (reasoning && isContested(reasoning, { query: rq, structure: structure() }) && elapsed() < 40000 + shift) {
+    if (reasoning && isContested(reasoning, { query: input.query, structure: structure() }) && elapsed() < 40000 + shift) {
       const t = Date.now();
-      const j = await stage(emit, "reason", () => adjudicate(rq, reasoning!, evidence, structure(), doctrine, interpretations, input.signal),
-        x => x.model ? `판정(${x.model}${x.second ? ` + ${x.second}` : ""}): 쟁점 ${contestedIssues(reasoning!, { query: rq, structure: structure() }).length}개 검토 · 결론 변경 ${x.changed}개${x.second ? x.split ? ` · 문언/체계 판정 엇갈림 ${x.split}개 → ${x.arbiter ? `조정(${x.arbiter})` : "견해 대립"}` : " · 문언/체계 판정 일치" : ""}` : `판정 실패 (${x.errors.join(" | ")})`).catch(() => null);
+      const j = await stage(emit, "reason", () => adjudicate(input.query, reasoning!, evidence, structure(), doctrine, interpretations, input.signal),
+        x => x.model ? `판정(${x.model}${x.second ? ` + ${x.second}` : ""}): 쟁점 ${contestedIssues(reasoning!, { query: input.query, structure: structure() }).length}개 검토 · 결론 변경 ${x.changed}개${x.second ? x.split ? ` · 문언/체계 판정 엇갈림 ${x.split}개 → ${x.arbiter ? `조정(${x.arbiter})` : "견해 대립"}` : " · 문언/체계 판정 일치" : ""}` : `판정 실패 (${x.errors.join(" | ")})`).catch(() => null);
       shift += Date.now() - t;
       if (j && !j.model) { const m = `결론 판정 모델을 호출하지 못했습니다: ${j.errors.join(" | ").slice(0, 200)}`; warnings.push(m); emit({ type: "warning", message: m }); }
     }
@@ -419,7 +417,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
       answer = extractiveAnswer(evidence, analysis);
       emit({ type: "delta", text: answer });
     } else {
-      const contested = isContested(reasoning, { query: rq, structure: structure() });
+      const contested = isContested(reasoning, { query: input.query, structure: structure() });
       const prompt = answerPrompt({ query: input.query, analysis, region: effRegion?.label || "", evidence, interpretations, notes, warnings, history: input.history || [], missingLaws: absent, doctrine, reasoning: reasoning ? formatAnalysis(reasoning) : undefined, structure: structure(), contested });
       // Retry transient overload (429/503) with backoff, then fall back to other models,
       // and finally to an extractive answer so the retrieved evidence is never lost.
