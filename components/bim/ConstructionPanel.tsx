@@ -9,6 +9,7 @@ import type { ConstructionInput, ConstructionItem, ConstructionResult, Construct
 import type { BimFacts, BimIssue } from "@/lib/bim/types";
 import type { ProjectValues } from "@/lib/review/types";
 import type { GuardOverlay } from "./Viewer3D";
+import ConstructionCriteriaPanel from "./ConstructionCriteriaPanel";
 
 const CLS: Record<ConstructionStatus, string> = { "대상": "do", "확인 필요": "warn", "비대상": "na" };
 const STAGES = ["착공 전", "시공 중", "준공·해체"] as const;
@@ -148,6 +149,7 @@ export default function ConstructionPanel(props: { facts: BimFacts; values: Proj
             </ol>
           )}
           <p className="rv-help bim-cs-foot">공사 기간(일수)은 법정 근거가 없어 계산하지 않습니다. 착공 예정일을 넣으면 처리기간 기준으로 제출 권장일만 계산합니다.</p>
+          <ConstructionCriteriaPanel facts={facts} values={values} input={input} result={result} selKey={selKey} onFocus={onFocus} />
         </>
       )}
     </div>
