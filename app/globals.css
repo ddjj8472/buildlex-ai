@@ -644,3 +644,31 @@ button.badge:hover { border-color: var(--accent); color: var(--accent); }
 .cs-plan tr.on td { background: var(--accent-soft); }
 .bim-cs-field select { padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
 .cs-rec { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 4px 14px; margin: 6px 0 4px; }
+/* 자동설계 — AI 설계 개념·생성 과정·크리틱 */
+.ad-ai { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: linear-gradient(135deg, #6d5bd0, #3a7bd5); color: #fff; letter-spacing: .01em; }
+.ad-ai.rules { background: var(--surface-3); color: var(--ink-2); }
+.ad-thumb .ad-ai { position: absolute; top: 6px; right: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.ad-pick { position: absolute; bottom: 6px; left: 6px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--ok); color: #fff; }
+.ad-concept-line { padding: 0 10px; font-size: 11.5px; color: #6d5bd0; font-weight: 600; }
+.ad-comment { margin: 0 10px; font-size: 11.5px; color: var(--ink-3); line-height: 1.45; border-top: 1px dashed var(--line); padding-top: 5px; }
+.ad-critic { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; text-align: left; width: 100%; margin: 2px 0 2px; padding: 9px 12px; border: 1px solid color-mix(in srgb, #6d5bd0 35%, var(--line)); border-radius: 10px; background: color-mix(in srgb, #6d5bd0 7%, var(--surface)); color: var(--ink-2); font-size: 12.5px; }
+.ad-critic:hover { border-color: #6d5bd0; }
+.ad-critic-k { color: #6d5bd0; font-weight: 700; font-size: 12px; }
+.ad-critic b { color: var(--ink); }
+.ad-concept { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(170px, .8fr); gap: 14px; padding: 12px 14px; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, #6d5bd0 5%, var(--surface)), var(--surface)); }
+@media (max-width: 900px) { .ad-concept { grid-template-columns: 1fr; } }
+.ad-concept-h ul { margin: 6px 0 4px; padding-left: 16px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.ad-steps { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
+.ad-steps li { position: relative; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; }
+.ad-steps li::before { content: ""; position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }
+.ad-steps li.ai::before { border-color: #6d5bd0; background: #6d5bd0; }
+.ad-steps li.ok::before { border-color: var(--ok); background: var(--ok); }
+.ad-steps li.err::before { border-color: var(--err); background: var(--surface); }
+.ad-step-k { font-size: 10.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .02em; }
+.ad-step-d { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+.ad-score { display: flex; flex-direction: column; gap: 6px; }
+.ad-score-row { display: grid; grid-template-columns: 40px 1fr 26px; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.ad-score-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.ad-score-bar { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.ad-score-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s; }
+.ad-score-bar i.hi { background: var(--ok); } .ad-score-bar i.mid { background: var(--accent); } .ad-score-bar i.lo { background: var(--warn); } .ad-score-bar i.na { width: 0 !important; }

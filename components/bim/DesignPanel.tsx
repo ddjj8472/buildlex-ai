@@ -2,10 +2,12 @@
 // IFC가 없을 때: 대지 + 말 한 줄 → 법규 안의 매스 대안 여러 개(형태 × 건폐율 사용률) → 같은 지표로 정렬·비교
 // → 각 대안을 우리 BIM 검토로 다시 판정(부적합이면 조정해 다시 생성) → 3D(용도·타입 색, 법규 볼륨, 일조 그림자)
 // → IFC·glTF·OBJ·DXF·보고서. 매스·좌표는 브라우저(워커)에서 코드로 만들고, 서버는 법규 한도와 검토만 한다.
-// 언어 모델은 요구사항 해석에 한 번만 쓴다.
+// 생성형 단계(lib/design/concepts.ts): 기본 대안의 제약을 읽은 AI가 성향이 다른 설계 개념 3개를 생성기 파라미터로 제안
+// → 코드가 만들고 BIM 규칙으로 검토·수정(회차 기록) → AI 크리틱이 비교·추천. 언어 모델은 해석·개념·크리틱 세 번만 부른다.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconAlert } from "@/components/Icons";
 import { DEFAULT_BRIEF, parseBriefRules } from "@/lib/design/brief";
+import { applyConcept, type Concept, conceptContext, type Critique, type CritiqueItem, type Round, repairActions, type Score, scorecard } from "@/lib/design/concepts";
 import { designToDxf } from "@/lib/design/dxf";
 import { DEFAULT_FEASIBILITY, feasibility, type FeasibilityInput, won } from "@/lib/design/feasibility";
 import type { Candidate, Tweak } from "@/lib/design/generate";
@@ -40,7 +42,7 @@ type Shape = "rect" | "L" | "trap" | "custom";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 type Checked = { fail: number; unclear: number; pass: number; fails: string[]; unclears: string[] };
-type Card = Candidate & { status: "ready" | "checking" | "done" | "error"; check?: Checked; rounds: number; note?: string; thumb?: string; edited?: boolean };
+type Card = Candidate & { status: "ready" | "checking" | "done" | "error"; check?: Checked; rounds: number; note?: string; thumb?: string; edited?: boolean; concept?: Concept; brief?: DesignBrief; history?: Round[] };
 
 /** Parcel rings (lon/lat) → metres around a shared reference, +Y north. */
 function toLocal(rings: [number, number][][], ref: { lon0: number; lat0: number; latMin: number }): Vec2[] | null {
@@ -112,6 +114,10 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
   const [planFloor, setPlanFloor] = useState(1);
   const [cap, setCap] = useState<number | null>(null);
   const [bcrUse, setBcrUse] = useState(100);
+  const [conceptSrc, setConceptSrc] = useState<"ai" | "rules" | null>(null);
+  const [critique, setCritique] = useState<Critique | null>(null);
+  const [onlyAi, setOnlyAi] = useState(false);
+  const cardsRef = useRef<Card[]>([]);
   const designSite = useRef<DesignSite | null>(null);
   const runId = useRef(0);
   const viewer = useRef<MassViewerApi>(null);
@@ -227,31 +233,85 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
     } finally { wk.terminate(); }
   }
 
+  useEffect(() => { cardsRef.current = cards; }, [cards]);
   const patch = (id: string, p: Partial<Card>) => setCards(cs => cs.map(c => (c.id === id ? { ...c, ...p } : c)));
 
   /** Generate–validate–repair for one card. */
   async function check(card: Card, s: DesignSite, l: DesignLimits, run: number) {
     let tweak: Tweak = card.tweak, v = card.variant;
+    const b = card.brief ?? brief;
+    const history: Round[] = [];
     for (let round = 0; round < 3; round++) {
-      const ifc = designToIfc(s, brief, v, { name: `auto-design-${card.id}` });
+      const ifc = designToIfc(s, b, v, { name: `auto-design-${card.id}` });
       patch(card.id, { variant: v, status: "checking", rounds: round + 1 });
       let r: BimReviewResult;
       try { r = await validate(ifc, s); } catch (e) { patch(card.id, { status: "error", note: e instanceof Error ? e.message : String(e) }); return; }
       if (runId.current !== run) return;
       const fails = r.rules.filter(x => x.status === "FAIL"), unclears = r.rules.filter(x => x.status === "UNCLEAR");
       const ck: Checked = { fail: fails.length, unclear: unclears.length, pass: r.rules.filter(x => x.status === "PASS").length, fails: fails.map(x => x.title), unclears: unclears.map(x => x.title) };
-      const next = fails.length ? repairTweak(tweak, fails.map(x => x.check_id).filter(x => REPAIRABLE.has(x))) : null;
-      if (!next || round === 2) { patch(card.id, { status: "done", check: ck, variant: v, tweak, note: round ? `검토에서 부적합이 나와 ${round}번 조정해 다시 만들었습니다.` : undefined }); return; }
-      const o = await call({ type: "variant", site: s, limits: l, brief, form: card.form, tweak: next });
-      if (o.type !== "variant" || "error" in o.variant) { patch(card.id, { status: "done", check: ck }); return; }
-      tweak = next; v = o.variant;
+      const ids = fails.map(x => x.check_id).filter(x => REPAIRABLE.has(x));
+      const next = fails.length ? repairTweak(tweak, ids) : null;
+      history.push({ round: round + 1, fail: ck.fail, unclear: ck.unclear, fails: ck.fails, action: next && round < 2 ? repairActions(ids) : undefined });
+      if (!next || round === 2) { patch(card.id, { status: "done", check: ck, variant: v, tweak, history, note: round ? `검토에서 부적합이 나와 ${round}번 조정해 다시 만들었습니다.` : undefined }); return; }
+      const o = await call({ type: "variant", site: s, limits: l, brief: b, form: card.form, tweak: next });
+      if (o.type !== "variant" || "error" in o.variant) { patch(card.id, { status: "done", check: ck, history }); return; }
+      tweak = next; v = card.concept ? { ...o.variant, id: card.id, label: card.variant.label, summary: card.variant.summary } : o.variant;
       patch(card.id, { thumb: renderThumbnail(s, v) });
     }
   }
 
+  /** AI 설계 개념 → 생성기 파라미터 → 워커에서 안 생성. 실패한 개념은 버리고, 개념이 없으면 빈 목록. */
+  async function conceptCards(s: DesignSite, l: DesignLimits, list: Card[], failedForms: { form: Form; error: string }[], run: number): Promise<Card[]> {
+    try {
+      const forms = brief.forms?.length ? brief.forms : FORMS.filter(f => brief.use !== "다세대주택" || f !== "tower");
+      const baseline = forms.map(f => list.filter(c => c.form === f).sort((a, b) => b.variant.metrics.gfa - a.variant.metrics.gfa)[0]).filter((c): c is Card => !!c)
+        .map(c => ({ form: c.form, gfa: Math.round(c.variant.metrics.gfa), far: c.variant.metrics.far, bcr: c.variant.metrics.bcr, floors: c.variant.metrics.floorsAbove, units: c.variant.metrics.units, parking: `${c.variant.metrics.parkingProvided}/${c.variant.metrics.parkingRequired}`, limitedBy: c.variant.limitedBy.slice(0, 3) }));
+      const context = conceptContext(s, l, { ...brief, text }, baseline, failedForms, forms);
+      const res = await fetch("/api/design/concepts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "concepts", context }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `요청 실패(${res.status})`);
+      const { concepts, source } = data.result as { concepts: Concept[]; source: "ai" | "rules" };
+      if (runId.current !== run) return [];
+      setConceptSrc(source);
+      const out: Card[] = [];
+      for (const c of concepts) {
+        setStage(`${source === "ai" ? "AI" : "규칙"} 개념 ${out.length + 1}/${concepts.length} '${c.title}' 만드는 중…`);
+        const a = applyConcept(brief, c);
+        const o = await call({ type: "variant", site: s, limits: l, brief: a.brief, form: a.form, tweak: a.tweak });
+        if (runId.current !== run) return [];
+        if (o.type !== "variant" || "error" in o.variant || o.variant.metrics.floorsAbove < 2) continue;
+        const v = { ...o.variant, id: c.id, label: c.title, summary: `${c.idea} — ${o.variant.summary}` };
+        out.push({ id: c.id, form: a.form, tweak: a.tweak, variant: v, status: "ready", rounds: 0, concept: c, brief: a.brief, thumb: renderThumbnail(s, v) });
+      }
+      return out;
+    } catch (e) {
+      setError(`AI 설계 개념을 만들지 못해 기본 대안만 보여 줍니다: ${e instanceof Error ? e.message : String(e)}`);
+      return [];
+    }
+  }
+
+  /** 검토가 끝난 안들을 AI 크리틱에 보내 추천과 한 줄 평을 받는다. */
+  async function critiqueNow(run: number) {
+    await new Promise(r => setTimeout(r, 0)); // 마지막 검토 결과가 상태에 반영된 뒤
+    const done = cardsRef.current.filter(c => c.check).slice(0, 10);
+    if (done.length < 2) return;
+    const sc = scorecard(done.map(scoreInput));
+    const items: CritiqueItem[] = done.map(c => {
+      const m = c.variant.metrics, f = feasibility(c.variant, price);
+      return { id: c.id, label: c.variant.label, concept: c.concept ? `${c.concept.strategy}: ${c.concept.idea}` : undefined, metrics: { gfa: Math.round(m.gfa), far: m.far, floors: m.floorsAbove, units: m.units, parking: `${m.parkingProvided}/${m.parkingRequired}`, profit: won(f.profit) }, check: c.check ? { fail: c.check.fail, unclear: c.check.unclear, fails: c.check.fails.slice(0, 4) } : undefined, score: sc[c.id] };
+    });
+    try {
+      const res = await fetch("/api/design/concepts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "critique", items, brief: { use: brief.use, ground: brief.ground, floors: brief.floors, unitArea: brief.unitArea, unitTypes: brief.unitTypes, units: brief.units, parking: brief.parking, text } }) });
+      const data = await res.json().catch(() => ({}));
+      if (runId.current === run && res.ok && data.ok && data.result) setCritique(data.result as Critique);
+    } catch { /* 크리틱은 없어도 된다 */ }
+  }
+
+  const scoreInput = (c: Card) => { const m = c.variant.metrics; return { id: c.id, gfa: m.gfa, units: m.units, profit: feasibility(c.variant, price).profit, parkingRequired: m.parkingRequired, parkingProvided: m.parkingProvided, fail: c.check?.fail, unclear: c.check?.unclear, checked: !!c.check }; };
+
   async function run() {
     const id = ++runId.current;
-    setRunning(true); setError(""); setCards([]); setFailed([]); setSel(null); setCap(null); setBcrUse(100);
+    setRunning(true); setError(""); setCards([]); setFailed([]); setSel(null); setCap(null); setBcrUse(100); setConceptSrc(null); setCritique(null); setOnlyAi(false);
     try {
       const s = buildSite();
       designSite.current = s;
@@ -276,21 +336,33 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
       const list: Card[] = o.candidates.map(c => ({ ...c, status: "ready", rounds: 0 }));
       setCards(list);
       setSel(list[0].id);
-      setStage(`대안 ${list.length}개(${(o.ms / 1000).toFixed(1)}초) — 3D 그리는 중…`);
-      for (const c of list) { await new Promise(r => setTimeout(r, 0)); if (runId.current !== id) return; patch(c.id, { thumb: renderThumbnail(s, c.variant) }); }
-      const top = list.slice(0, VALIDATE_TOP);
+      setStage(`대안 ${list.length}개(${(o.ms / 1000).toFixed(1)}초) — AI가 설계 개념을 제안하는 중…`);
+      const thumbs = (async () => { for (const c of list) { await new Promise(r => setTimeout(r, 0)); if (runId.current !== id) return; patch(c.id, { thumb: renderThumbnail(s, c.variant) }); } })();
+      // 생성형 단계: 기본 대안의 제약 → AI 개념 → 코드로 생성.
+      const aiCards = await conceptCards(s, l, list, o.failed, id);
+      await thumbs;
+      if (runId.current !== id) return;
+      // 개념안과 사실상 같은 기본 대안(같은 형태·층수, 연면적 1.5% 이내)은 개념안 하나로 합친다.
+      const same = (a: Card, b: Card) => a.form === b.form && a.variant.metrics.floorsAbove === b.variant.metrics.floorsAbove && Math.abs(a.variant.metrics.gfa - b.variant.metrics.gfa) <= a.variant.metrics.gfa * 0.015;
+      const base = list.filter(c => !aiCards.some(a => same(a, c)));
+      if (aiCards.length) { setCards(cs => [...aiCards, ...cs.filter(c => !aiCards.some(a => same(a, c)))]); setSel(aiCards[0].id); setOnlyAi(false); }
+      const top = [...aiCards, ...base.slice(0, Math.max(3, VALIDATE_TOP - aiCards.length))];
       for (let i = 0; i < top.length; i++) {
-        setStage(`BIM 검토 ${i + 1}/${top.length} — 업로드한 IFC와 같은 규칙으로 다시 판정`);
+        setStage(`BIM 검토 ${i + 1}/${top.length} — 업로드한 IFC와 같은 규칙으로 다시 판정${top[i].concept ? " (AI 개념안)" : ""}`);
         await check(top[i], s, l, id);
         if (runId.current !== id) return;
       }
-      setStage(list.length > VALIDATE_TOP ? `상위 ${VALIDATE_TOP}개를 검토했습니다. 나머지는 카드에서 '검토'를 누르세요.` : "");
+      setStage("AI 크리틱이 검토 결과를 비교하는 중…");
+      await critiqueNow(id);
+      if (runId.current !== id) return;
+      setStage(base.length + aiCards.length > top.length ? `상위 ${top.length}개를 검토했습니다. 나머지는 카드에서 '검토'를 누르세요.` : "");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e)); setStage("");
     } finally { if (runId.current === id) setRunning(false); }
   }
 
-  const sorted = useMemo(() => [...cards].sort((a, b) => metricOf(b, sortKey, price) - metricOf(a, sortKey, price)), [cards, sortKey, price]);
+  const sorted = useMemo(() => [...cards].filter(c => !onlyAi || c.concept).sort((a, b) => metricOf(b, sortKey, price) - metricOf(a, sortKey, price)), [cards, sortKey, price, onlyAi]);
+  const scores = useMemo(() => scorecard(cards.map(scoreInput)), [cards, price]); // eslint-disable-line react-hooks/exhaustive-deps
   const cur = cards.find(c => c.id === sel) || null;
   const s = designSite.current;
 
@@ -301,11 +373,12 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
     setCap(nextCap); setBcrUse(nextBcr);
     const my = ++editRun.current;
     const tweak: Tweak = { ...cur.tweak, floorsCap: nextCap ?? undefined, capReason: nextCap ? "직접 조정" : undefined, bcrScale: nextBcr / 100 };
-    const o = await call({ type: "variant", site: s, limits, brief, form: cur.form, tweak });
+    const o = await call({ type: "variant", site: s, limits, brief: cur.brief ?? brief, form: cur.form, tweak });
     if (my !== editRun.current || o.type !== "variant") return;
     if ("error" in o.variant) { setError(o.variant.error); return; }
     setError("");
-    patch(cur.id, { variant: o.variant, tweak, status: "ready", check: undefined, edited: true, thumb: renderThumbnail(s, o.variant) });
+    const v = cur.concept ? { ...o.variant, id: cur.id, label: cur.variant.label } : o.variant;
+    patch(cur.id, { variant: v, tweak, status: "ready", check: undefined, history: undefined, edited: true, thumb: renderThumbnail(s, v) });
   }
 
   const sun: Sun = sunOn ? { month: SUN_DAYS[sunDay].month, day: SUN_DAYS[sunDay].day, hour } : null;
@@ -436,7 +509,7 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
           </details>
 
           <button type="button" className="primary ad-go" disabled={running || props.busy} onClick={() => void run()}>{running ? "만들고 검토하는 중…" : "법규 안에서 대안 만들기"}</button>
-          <p className="ad-note">만든 안은 업로드한 IFC와 같은 리더·규칙으로 다시 검토합니다. 좌표와 법규 한도는 코드가 계산하고, AI는 요구사항을 읽는 데만 씁니다.</p>
+          <p className="ad-note">AI는 요구사항을 읽고, 기본 대안의 제약을 보고 설계 개념을 제안하고, 검토 결과를 비교합니다. 좌표·법규 한도는 코드가 계산하고, 모든 안은 업로드한 IFC와 같은 리더·규칙으로 다시 검토합니다.</p>
         </aside>
 
         {/* ── 결과 ── */}
@@ -448,16 +521,28 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
             <>
               <div className="ad-bar">
                 <span className="ad-count">대안 {cards.length}개</span>
+                {cards.some(c => c.concept) && <div className="seg"><button type="button" className={!onlyAi ? "on" : ""} onClick={() => setOnlyAi(false)}>전체</button><button type="button" className={onlyAi ? "on" : ""} onClick={() => setOnlyAi(true)}><IconSpark /> {conceptSrc === "ai" ? "AI 개념안" : "개념안"}</button></div>}
                 <div className="seg">{SORTS.map(x => <button key={x.key} type="button" className={sortKey === x.key ? "on" : ""} onClick={() => setSortKey(x.key)}>{x.label}순</button>)}</div>
               </div>
+              {critique && (() => {
+                const p = cards.find(c => c.id === critique.pick);
+                return p ? (
+                  <button type="button" className="ad-critic" onClick={() => setSel(p.id)}>
+                    <span className="ad-critic-k"><IconSpark /> {critique.source === "ai" ? "AI 크리틱 추천" : "점수 합 추천"}</span>
+                    <b>{p.variant.label}</b>
+                    <span>{critique.summary}</span>
+                  </button>
+                ) : null;
+              })()}
               <div className="ad-cards">
                 {sorted.map((c, i) => {
                   const m = c.variant.metrics;
                   const f = feasibility(c.variant, price);
                   return (
                     <button key={c.id} type="button" className={`ad-card ${sel === c.id ? "on" : ""}`} onClick={() => { setSel(c.id); setCap(null); setBcrUse(Math.round((c.tweak.bcrScale ?? 1) * 100)); }}>
-                      <div className="ad-thumb">{c.thumb ? <img src={c.thumb} alt="" /> : <span className="ad-spin" />}<span className="ad-rank">{i + 1}</span></div>
+                      <div className="ad-thumb">{c.thumb ? <img src={c.thumb} alt="" /> : <span className="ad-spin" />}<span className="ad-rank">{i + 1}</span>{c.concept && <span className={`ad-ai ${c.concept.source}`}><IconSpark /> {c.concept.source === "ai" ? "AI 개념" : "개념"}</span>}{critique?.pick === c.id && <span className="ad-pick">추천</span>}</div>
                       <div className="ad-card-h"><b>{c.variant.label}</b><Badge c={c} /></div>
+                      {c.concept && <div className="ad-concept-line">{c.concept.strategy} · {FORM_LABEL[c.form]}</div>}
                       <div className="ad-kpis">
                         <span><b>{Math.round(m.gfa).toLocaleString()}</b>㎡</span>
                         <span><b>{m.far}</b>%</span>
@@ -465,6 +550,7 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
                         <span><b>{m.units || "-"}</b>{brief.use === "오피스텔" ? "실" : "세대"}</span>
                       </div>
                       <div className="ad-card-f"><span>주차 {m.parkingProvided}/{m.parkingRequired}</span><span className={f.profit >= 0 ? "pos" : "neg"}>{won(f.profit)}</span></div>
+                      {critique?.comments[c.id] && <div className="ad-comment">“{critique.comments[c.id]}”</div>}
                     </button>
                   );
                 })}
@@ -479,10 +565,11 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
                       <p>{cur.variant.summary}</p>
                     </div>
                     <div className="ad-actions">
-                      <button type="button" className="primary" disabled={props.busy} onClick={() => onOpen(new File([designToIfc(s, brief, cur.variant, { name: `auto-design-${cur.id}` })], `auto-design-${cur.id}.ifc`, { type: "application/x-step" }))}>3D 검토 열기</button>
+                      <button type="button" className="primary" disabled={props.busy} onClick={() => onOpen(new File([designToIfc(s, cur.brief ?? brief, cur.variant, { name: `auto-design-${cur.id}` })], `auto-design-${cur.id}.ifc`, { type: "application/x-step" }))}>3D 검토 열기</button>
                       {cur.status !== "checking" && (!cur.check || cur.edited) && limits && <button type="button" className="ghost ad-strong" onClick={() => void check({ ...cur, edited: false }, s, limits, runId.current)}>검토</button>}
                     </div>
                   </div>
+                  {(cur.concept || cur.history?.length) && <ConceptBox c={cur} score={scores[cur.id]} />}
                   <div className="ad-view">
                     <MassViewer ref={viewer} site={s} v={cur.variant} limits={limits} mode={mode} envelope={envelope} sun={sun} labels={labels} />
                     <div className="ad-tools">
@@ -523,7 +610,7 @@ export default function DesignPanel(props: { site: SiteInfo | null; region: stri
                   </div>
                   <div className="ad-export">
                     <span>내보내기</span>
-                    <button type="button" className="ghost" onClick={() => save(new Blob([designToIfc(s, brief, cur.variant, { name: `auto-design-${cur.id}` })], { type: "application/x-step" }), `auto-design-${cur.id}.ifc`)}>IFC</button>
+                    <button type="button" className="ghost" onClick={() => save(new Blob([designToIfc(s, cur.brief ?? brief, cur.variant, { name: `auto-design-${cur.id}` })], { type: "application/x-step" }), `auto-design-${cur.id}.ifc`)}>IFC</button>
                     <button type="button" className="ghost" onClick={() => void viewer.current?.gltf().then(b => save(b, `auto-design-${cur.id}.glb`))}>glTF</button>
                     <button type="button" className="ghost" onClick={() => { const b = viewer.current?.obj(); if (b) save(b, `auto-design-${cur.id}.obj`); }}>OBJ</button>
                     <button type="button" className="ghost" onClick={() => save(new Blob([designToDxf(s, cur.variant)], { type: "application/dxf" }), `auto-design-${cur.id}.dxf`)}>DXF 평면</button>
@@ -704,6 +791,57 @@ function Money({ v, price }: { v: DesignVariant; price: FeasibilityInput }) {
       {bar("설계·감리·기타·금융", f.design + f.other + f.finance, "cost")}
       <div className={`ad-profit ${f.profit >= 0 ? "pos" : "neg"}`}><span>사업 이익</span><b>{won(f.profit)}</b><small>수익률 {f.margin}%{f.perUnitCost ? ` · 세대당 원가 ${won(f.perUnitCost)}` : ""}</small></div>
       <p className="ad-note">가정 단가(왼쪽 &lsquo;사업성 단가&rsquo;)로 대안끼리 비교하는 값입니다. {price.land ? "" : "토지비가 0이라 이익이 크게 나옵니다 — 토지비를 넣으세요."}</p>
+    </div>
+  );
+}
+
+function IconSpark() {
+  return <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={{ verticalAlign: "-1px" }}><path d="M8 1.5l1.6 4.2 4.4 1.3-4.4 1.3L8 12.5 6.4 8.3 2 7l4.4-1.3z" fill="currentColor" /><path d="M13 11l.6 1.5 1.4.5-1.4.5L13 15l-.6-1.5L11 13l1.4-.5z" fill="currentColor" opacity=".7" /></svg>;
+}
+
+const SCORE_AXES: [keyof Score, string][] = [["scale", "규모"], ["money", "사업성"], ["parking", "주차"], ["law", "법규"]];
+
+/** 선택한 안의 생성 과정: AI 개념 → 코드 생성 파라미터 → 검토 회차(부적합 → 조정) → 평가표. */
+function ConceptBox({ c, score }: { c: Card; score?: Score }) {
+  const k = c.concept;
+  const steps: { k: string; t: string; d?: string; tone?: "ok" | "err" | "ai" }[] = [];
+  if (k) steps.push({ k: k.source === "ai" ? "AI 개념" : "규칙 개념", t: k.title, d: k.idea, tone: "ai" });
+  steps.push({ k: "코드 생성", t: `${FORM_LABEL[c.form]} · 건폐 사용 ${Math.round((c.tweak.bcrScale ?? 1) * 100)}%${c.tweak.floorsCap ? ` · ${c.tweak.floorsCap}층 상한` : ""}${k?.ground ? ` · 1층 ${k.ground}` : ""}${k?.parking ? ` · 주차 ${k.parking}` : ""}`, d: `${c.variant.metrics.floorsAbove}층 · 연면적 ${Math.round(c.variant.metrics.gfa).toLocaleString()}㎡ · 용적률 ${c.variant.metrics.far}%` });
+  for (const r of c.history ?? []) steps.push({ k: `BIM 검토 ${r.round}회차`, t: r.fail ? `부적합 ${r.fail}${r.unclear ? ` · 확인 ${r.unclear}` : ""}` : `부적합 0${r.unclear ? ` · 확인 ${r.unclear}` : ""}`, d: r.fail ? `${r.fails.slice(0, 3).join(", ")}${r.action ? ` → ${r.action} 조정해 다시 생성` : ""}` : "규칙 검토 통과", tone: r.fail ? "err" : "ok" });
+  if (c.status === "checking") steps.push({ k: "검토 중", t: "업로드한 IFC와 같은 규칙으로 판정하는 중…" });
+  return (
+    <div className="ad-concept">
+      {k && (
+        <div className="ad-concept-h">
+          <span className={`ad-ai ${k.source}`}><IconSpark /> {k.strategy}</span>
+          {k.why.length > 0 && <ul>{k.why.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+          {k.tradeoff && <p className="ad-note">⇄ {k.tradeoff}</p>}
+        </div>
+      )}
+      <ol className="ad-steps">
+        {steps.map((x, i) => (
+          <li key={i} className={x.tone || ""}>
+            <span className="ad-step-k">{x.k}</span>
+            <b>{x.t}</b>
+            {x.d && <span className="ad-step-d">{x.d}</span>}
+          </li>
+        ))}
+      </ol>
+      {score && (
+        <div className="ad-score">
+          {SCORE_AXES.map(([key, label]) => {
+            const v = score[key];
+            return (
+              <div key={key} className="ad-score-row">
+                <span>{label}</span>
+                <span className="ad-score-bar"><i style={{ width: `${v ?? 0}%` }} className={v === null ? "na" : v >= 75 ? "hi" : v >= 45 ? "mid" : "lo"} /></span>
+                <b>{v === null ? "–" : v}</b>
+              </div>
+            );
+          })}
+          <span className="ad-note">규모·사업성은 이번 대안들 중 상대 점수, 법규는 부적합 0이면 100(확인 필요마다 −8)</span>
+        </div>
+      )}
     </div>
   );
 }
