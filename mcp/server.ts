@@ -98,7 +98,8 @@ const json = (title: string, o: unknown) => text(`${title}\n\n\`\`\`json\n${JSON
 const server = new McpServer({ name: "buildlex", version: VERSION }, {
   instructions: [
     "BuildLex: 한국 건축 법규 검토 엔진(웹사이트와 같은 서버). 판정·근거 조문은 이 도구 결과만 인용하고 지어내지 않는다.",
-    "Revit 모델 검토 순서: Revit MCP로 열린 모델을 IFC로 내보내기 → review_ifc(파일 경로) → 결과의 revit_id로 Revit MCP에서 부재 선택·색칠·수정 → 다시 내보내 review_ifc로 재검토.",
+    "Revit 모델 검토 순서: Revit MCP로 열린 모델을 IFC로 내보내기(RevitCortex: ifc_export_with_configuration) → review_ifc(내보낸 파일 경로) → 결과 elements[].revit_id(숫자 ElementId)로 Revit MCP에서 표시(override_graphics colorR=255, operate_element select/isolate)·수정(set_element_parameters) → 다시 내보내 review_ifc로 재검토(파일이 바뀌면 다시 측정).",
+    "위반 부재가 없는 규칙(예: 대지·면적 규칙)은 revit_id가 없다 — 그럴 땐 requirement와 provided로 설명한다.",
     "지역(region)은 '서울특별시/강남구' 형식. 모르면 list_regions로 찾는다. 대지·용도지역 정보가 IFC 속성(BuildLex_KR)에 없으면 zone·site_area로 넘긴다.",
   ].join("\n"),
 });
@@ -119,7 +120,8 @@ server.registerTool("review_ifc", {
   const m = await measure(a.path);
   const r = await post<BimReviewResult>("/api/bim/check", { facts: m.facts, values: values(a), region: a.region || DEFAULT_REGION || undefined });
   const only = a.only_failed !== false;
-  const el = (x: { id: number; guid: string; name: string; type: string; storey?: string }) => ({ revit_id: m.tags.get(x.id) ?? null, ifc_guid: x.guid, name: x.name, type: x.type, storey: x.storey });
+  const rid = (id: number) => { const t = m.tags.get(id); return t && /^\d+$/.test(t) ? Number(t) : t ?? null; };
+  const el = (x: { id: number; guid: string; name: string; type: string; storey?: string }) => ({ revit_id: rid(x.id), ifc_guid: x.guid, name: x.name, type: x.type, storey: x.storey });
   const rules = r.rules.filter(x => !only || x.status === "FAIL" || x.status === "UNCLEAR").map(x => ({
     id: x.check_id, title: x.title, status: x.status, requirement: x.requirement, provided: x.provided?.text,
     basis: x.citations.slice(0, 3).map(c => ({ label: c.label, quote: c.quote.slice(0, 160), url: c.sourceUrl })),
