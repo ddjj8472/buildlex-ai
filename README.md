@@ -117,6 +117,7 @@ bash scripts/fetch-sources.sh ../sources
 LEGALIZE_DIR=../sources/legalize-kr ORDINANCE_DIR=../sources/ordinance-kr LAW_API_OC=발급키 npm run corpus
 python3 scripts/embed_local.py --model <KoEn-E5-Tiny 폴더>  # 벡터 색인 (국가 15,791행 + 조례 25,506행, CPU 약 1시간)
 npm run eval:rag                  # BM25 vs 하이브리드 정확도·경제성
+npm run eval:tokens               # 법령 전문 투입 vs RAG 토큰·비용 (docs/token-economy.md)
 npm test && npm run eval
 ```
 
