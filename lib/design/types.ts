@@ -30,7 +30,6 @@ export type DesignSite = {
 
 export type DesignUse = "다세대주택" | "오피스텔" | "근린생활시설";
 export type GroundUse = "필로티주차" | "근린생활시설" | "주택";
-export type Strategy = "max" | "box" | "relaxed";
 /** 매스 형태: 계단식(사선 따라감) · 정형 · L자 · ㄷ자 · 모서리 깎기 · 탑상형. */
 export type Form = "step" | "box" | "L" | "U" | "chamfer" | "tower";
 export const FORM_LABEL: Record<Form, string> = { step: "계단식", box: "정형", L: "L자형", U: "ㄷ자형", chamfer: "모서리 깎기", tower: "탑상형" };
@@ -82,7 +81,7 @@ export type DesignLimits = {
   /** 대지 안의 공지(별표 2 + 조례): 건축선(도로 쪽)과 인접 대지경계선에서 띄울 거리. */
   setback: { road: number; adjacent: number };
   /** 조경: 대지면적 대비 비율(%)과 대상 여부. */
-  landscape: { percent: number; minSite: number };
+  landscape: { percent: number; minSite: number; tiers?: { gfa: number; percent: number }[] };
   /** 다세대 정의(건축법 시행령 별표 1): 주택으로 쓰는 층수·바닥면적 합계 상한. */
   housing: { maxFloors: number; maxArea: number };
   /** 주차(주택건설기준 등에 관한 규정 제27조①1): 전용면적 합계 ㎡당 대수 분모, 세대당 최소. */
@@ -129,7 +128,6 @@ export type FloorRow = { level: number; use: string; area: number; exclusive: nu
 
 export type DesignVariant = {
   id: string;
-  strategy: Strategy;
   form: Form;
   label: string;
   summary: string;

@@ -1,41 +1,59 @@
-// Robust polygon booleans for any lot shape (concave, ㄱ자, 깃발형) — polygon-clipping (MIT, Martinez–Rueda).
+// Robust polygon booleans for any lot shape (concave, ㄱ자, 깃발형) — Clipper (Angus Johnson, Boost licence),
+// integer coordinates at 0.1 mm so collinear edges and shared vertices never break the sweep.
 // Half-plane clipping in geom2d.ts is exact only for convex regions; these replace it where the lot or the
 // plate may be concave: 대지 안의 공지(inset), 정북 사선(north erosion), 세대 구획, 주차·조경 충돌.
-import pc from "polygon-clipping";
+import ClipperLib from "clipper-lib";
 import { area, ccw, dot, len, perp, sub, unit } from "./geom2d.ts";
 import type { Vec2 } from "./types.ts";
 
-type Ring = [number, number][];
-type PCPoly = Ring[];
-type PCMulti = PCPoly[];
+const SCALE = 1e4;
+type IPath = { X: number; Y: number }[];
+const toPath = (r: Vec2[]): IPath => ccw(r).map(p => ({ X: Math.round(p[0] * SCALE), Y: Math.round(p[1] * SCALE) }));
+const fromPath = (p: IPath): Vec2[] => p.map(q => [q.X / SCALE, q.Y / SCALE] as Vec2);
+const signed = (p: IPath) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[i], r = p[(i + 1) % p.length]; a += q.X * r.Y - r.X * q.Y; } return a / 2; };
 
-const closed = (r: Vec2[]): Ring => { const out = r.map(p => [p[0], p[1]] as [number, number]); if (out.length) out.push([out[0][0], out[0][1]]); return out; };
-const open = (r: Ring): Vec2[] => { const out = r.map(p => [p[0], p[1]] as Vec2); if (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop(); return out; };
-const asPoly = (r: Vec2[]): PCPoly => [closed(ccw(r))];
+function run(type: number, subj: Vec2[][], clip: Vec2[][]): Vec2[][] {
+  const c = new ClipperLib.Clipper();
+  c.AddPaths(subj.filter(r => r.length >= 3).map(toPath), ClipperLib.PolyType.ptSubject, true);
+  if (clip.length) c.AddPaths(clip.filter(r => r.length >= 3).map(toPath), ClipperLib.PolyType.ptClip, true);
+  const out: IPath[] = [];
+  c.Execute(type, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  return pieces(out);
+}
 
-/** Outer rings of a multipolygon, largest first, tiny slivers dropped. Holes are dropped (plates have none). */
-function pieces(m: PCMulti, min = 0.05): Vec2[][] {
-  return m.map(p => ccw(open(p[0]))).filter(r => r.length >= 3 && area(r) > min).sort((a, b) => area(b) - area(a));
+/** Outer rings, largest first, tiny slivers dropped. Holes are dropped (plates have none). */
+function pieces(m: IPath[], min = 0.05): Vec2[][] {
+  return m.filter(p => p.length >= 3 && signed(p) > 0).map(p => ccw(ClipperLib.Clipper.CleanPolygon(p, 2).length >= 3 ? fromPath(ClipperLib.Clipper.CleanPolygon(p, 2)) : fromPath(p))).filter(r => r.length >= 3 && area(r) > min).sort((a, b) => area(b) - area(a));
 }
 
 export function intersectAll(a: Vec2[], b: Vec2[]): Vec2[][] {
   if (a.length < 3 || b.length < 3) return [];
-  return pieces(pc.intersection(asPoly(a), asPoly(b)) as PCMulti);
+  return run(ClipperLib.ClipType.ctIntersection, [a], [b]);
 }
 export const intersect = (a: Vec2[], b: Vec2[]): Vec2[] => intersectAll(a, b)[0] || [];
 export function differenceAll(a: Vec2[], ...bs: Vec2[][]): Vec2[][] {
   if (a.length < 3) return [];
-  const sub_ = bs.filter(b => b.length >= 3).map(asPoly);
-  return pieces(sub_.length ? (pc.difference(asPoly(a), ...sub_) as PCMulti) : [asPoly(a)]);
+  return run(ClipperLib.ClipType.ctDifference, [a], bs.filter(b => b.length >= 3));
 }
 export function unionAll(...rs: Vec2[][]): Vec2[][] {
-  const ps = rs.filter(r => r.length >= 3).map(asPoly);
+  const ps = rs.filter(r => r.length >= 3);
   if (!ps.length) return [];
-  return pieces(pc.union(ps[0], ...ps.slice(1)) as PCMulti);
+  return run(ClipperLib.ClipType.ctUnion, ps, []);
 }
 /** Area of a minus b (0 when a lies inside b). */
 export const outsideArea = (a: Vec2[], b: Vec2[]) => differenceAll(a, b).reduce((s, r) => s + area(r), 0);
 export const overlapArea = (a: Vec2[], b: Vec2[]) => intersectAll(a, b).reduce((s, r) => s + area(r), 0);
+
+/** Uniform offset (delta > 0 grows, < 0 shrinks) with round joins — exact distance offset, all pieces. */
+export function offsetAll(poly: Vec2[], delta: number): Vec2[][] {
+  if (poly.length < 3) return [];
+  if (Math.abs(delta) < 1e-9) return [ccw(poly)];
+  const co = new ClipperLib.ClipperOffset(2, 0.02 * SCALE);
+  co.AddPath(toPath(poly), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const out: IPath[] = [];
+  co.Execute(out, delta * SCALE);
+  return pieces(out);
+}
 
 /** Regular n-gon around c (corner disc for offsets). */
 const disc = (c: Vec2, r: number, n = 12): Vec2[] => Array.from({ length: n }, (_, i) => [c[0] + r * Math.cos((2 * Math.PI * i) / n), c[1] + r * Math.sin((2 * Math.PI * i) / n)] as Vec2);
@@ -82,13 +100,22 @@ export function northErosion(site: Vec2[], d: number): Vec2[][] {
 }
 
 /** Largest u-aligned rectangle inside any polygon (raster + maximal-rectangle histogram). Local bounds in frame (o, u, v). */
+const rectCache = new Map<string, { u0: number; u1: number; v0: number; v1: number; area: number } | null>();
 export function largestRectAny(poly: Vec2[], o: Vec2, u: Vec2, v: Vec2, cell = 0.25): { u0: number; u1: number; v0: number; v1: number; area: number } | null {
   if (poly.length < 3) return null;
+  const key = `${cell}|${o.map(x => x.toFixed(3))}|${u.map(x => x.toFixed(5))}|${poly.map(p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).join(";")}`;
+  if (rectCache.has(key)) return rectCache.get(key)!;
+  const r = largestRectRaw(poly, o, u, v, cell);
+  if (rectCache.size > 400) rectCache.clear();
+  rectCache.set(key, r);
+  return r;
+}
+function largestRectRaw(poly: Vec2[], o: Vec2, u: Vec2, v: Vec2, cell: number): { u0: number; u1: number; v0: number; v1: number; area: number } | null {
   const loc = poly.map(p => [dot(sub(p, o), u), dot(sub(p, o), v)] as Vec2);
   const us = loc.map(p => p[0]), vs = loc.map(p => p[1]);
   const u0 = Math.min(...us), v0 = Math.min(...vs);
   const nu = Math.max(1, Math.ceil((Math.max(...us) - u0) / cell)), nv = Math.max(1, Math.ceil((Math.max(...vs) - v0) / cell));
-  if (nu * nv > 400000) return largestRectAny(poly, o, u, v, cell * 2);
+  if (nu * nv > 400000) return largestRectRaw(poly, o, u, v, cell * 2);
   // Cell (i, j) is inside when its four corners are inside (point-in-polygon on the local ring).
   const inside = (x: number, y: number) => {
     let c = false;

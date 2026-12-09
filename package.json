@@ -19,16 +19,17 @@
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.2.0",
+    "clipper-lib": "^6.4.2",
     "leaflet": "^1.9.4",
     "next": "16.3.7",
     "onnxruntime-web": "^1.31.1",
-    "polygon-clipping": "^0.15.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "three": "^0.186.1",
     "web-ifc": "0.0.78"
   },
   "devDependencies": {
+    "@types/clipper-lib": "^6.4.0",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",

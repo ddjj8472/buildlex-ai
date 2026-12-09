@@ -110,10 +110,20 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
   const storeyPl: number[] = [];
   const contained: number[][] = [];
   const spacesOf: number[][] = [];
+  const bs = v.basement;
+  const off = bs ? 1 : 0;
+  const K = (k: number) => k + off;
+  if (bs) {
+    const pl = s.placement(bldPl, [0, 0, -bs.depth]);
+    const st = s.add(`IFCBUILDINGSTOREY(${s.guid()},$,${stepString("지하1층")},$,$,#${pl},$,$,.ELEMENT.,${num(-bs.depth * MM)})`);
+    pset(st, "BuildLex_KR", [["층용도", label("주차장")]]);
+    storeyIds.push(st); storeyPl.push(pl); contained.push([]); spacesOf.push([]);
+  }
   v.floors.forEach(fl => {
     const pl = s.placement(bldPl, [0, 0, fl.z]);
     const st = s.add(`IFCBUILDINGSTOREY(${s.guid()},$,${stepString(`${fl.level}층`)},$,$,#${pl},$,$,.ELEMENT.,${num(fl.z * MM)})`);
-    if (fl.use === "근린생활시설") pset(st, "BuildLex_KR", [["층용도", label("제2종 근린생활시설")]]);
+    if (fl.use === "근린생활시설" && !/근린/.test(v.metrics.type)) pset(st, "BuildLex_KR", [["층용도", label("제2종 근린생활시설")]]);
+    if (fl.use === "오피스텔") pset(st, "BuildLex_KR", [["층용도", label("업무시설(오피스텔)")]]);
     if (fl.level === 1) pset(st, "BuildLex_KR", [["피난층", bool(true)]]);
     storeyIds.push(st); storeyPl.push(pl); contained.push([]); spacesOf.push([]);
   });
@@ -132,18 +142,18 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
   };
 
   // Openings through a wall that runs a→b (outline, CCW), at distances a0..a1 along it.
-  const fill = (k: number, wall: number, a: Vec2, b: Vec2, a0: number, a1: number, z0: number, z1: number, kind: "window" | "door", name: string, extra?: (id: number) => void) => {
+  const fill = (k: number, wall: number, a: Vec2, b: Vec2, a0: number, a1: number, z0: number, z1: number, kind: "window" | "door", name: string, extra?: (id: number) => void, external = true, wallOff = 0) => {
     const d = unit(sub(b, a));
     const A: Vec2 = [a[0] + d[0] * a0, a[1] + d[1] * a0], Bp: Vec2 = [a[0] + d[0] * a1, a[1] + d[1] * a1];
-    const op = s.add(`IFCOPENINGELEMENT(${s.guid()},$,${stepString("개구부")},$,$,#${s.placement(storeyPl[k])},#${shape([box(seg(A, Bp, WALL + 0.1, WALL / 2), z0, z1 - z0)])},$,.OPENING.)`);
+    const op = s.add(`IFCOPENINGELEMENT(${s.guid()},$,${stepString("개구부")},$,$,#${s.placement(storeyPl[K(k)])},#${shape([box(seg(A, Bp, WALL + 0.1, wallOff), z0, z1 - z0)])},$,.OPENING.)`);
     relDefs.push(`IFCRELVOIDSELEMENT(${s.guid()},$,$,$,#${wall},#${op})`);
-    const pane = box(seg(A, Bp, kind === "door" ? 0.1 : 0.08, WALL / 2), z0, z1 - z0);
+    const pane = box(seg(A, Bp, kind === "door" ? 0.1 : 0.08, wallOff), z0, z1 - z0);
     const w = a1 - a0, h = z1 - z0;
     const id = kind === "door"
-      ? el(k, "IFCDOOR", name, [pane], `,${num(h * MM)},${num(w * MM)},.DOOR.,$,$`)
-      : el(k, "IFCWINDOW", name, [pane], `,${num(h * MM)},${num(w * MM)},.WINDOW.,$,$`);
+      ? el(K(k), "IFCDOOR", name, [pane], `,${num(h * MM)},${num(w * MM)},.DOOR.,$,$`)
+      : el(K(k), "IFCWINDOW", name, [pane], `,${num(h * MM)},${num(w * MM)},.WINDOW.,$,$`);
     relDefs.push(`IFCRELFILLSELEMENT(${s.guid()},$,$,$,#${op},#${id})`);
-    pset(id, kind === "door" ? "Pset_DoorCommon" : "Pset_WindowCommon", [["IsExternal", bool(true)]]);
+    pset(id, kind === "door" ? "Pset_DoorCommon" : "Pset_WindowCommon", [["IsExternal", bool(external)]]);
     extra?.(id);
   };
 
@@ -153,13 +163,95 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
   const at = (u: number, vv: number): Vec2 => [core.origin[0] + core.u[0] * u + core.v[0] * vv, core.origin[1] + core.u[1] * u + core.v[1] * vv];
   const coreRect = (u0: number, v0: number, u1: number, v1: number): Vec2[] => [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
   const L = CORE.landing, W = CORE.wall;
-  const stairOpening = coreRect(W, L, core.width - W, core.depth - W);
+  const sw = CORE.width, cw = core.width, cd = core.depth, lv0 = cd - CORE.liftDepth;
+  const stairOpening = coreRect(W, L, sw - W, cd - W);
+  const shaftOpening = core.lift ? coreRect(sw, lv0 + W, cw - W, cd - W) : null;
+  const holes = [stairOpening, ...(shaftOpening ? [shaftOpening] : [])];
+
+  /** Core walls on one storey: stair (west, east, north) and, with a lift, the shaft (north, east, south with a door). */
+  const coreWalls = (k: number, coreH: number) => {
+    el(K(k), "IFCWALL", "계단실 벽", [box(coreRect(0, 0, W, cd), 0, coreH)], ",.STANDARD.");
+    el(K(k), "IFCWALL", "계단실 벽", [box(coreRect(sw - W, 0, sw, cd), 0, coreH)], ",.STANDARD.");
+    el(K(k), "IFCWALL", "계단실 벽", [box(coreRect(W, cd - W, sw - W, cd), 0, coreH)], ",.STANDARD.");
+    if (!core.lift) return;
+    el(K(k), "IFCWALL", "승강로 벽", [box(coreRect(sw, cd - W, cw, cd), 0, coreH)], ",.STANDARD.");
+    el(K(k), "IFCWALL", "승강로 벽", [box(coreRect(cw - W, lv0, cw, cd - W), 0, coreH)], ",.STANDARD.");
+    const south = el(K(k), "IFCWALL", "승강로 벽", [box(coreRect(sw, lv0, cw - W, lv0 + W), 0, coreH)], ",.STANDARD.");
+    const c = (cw - W - sw) / 2;
+    fill(k, south, at(sw, lv0), at(cw - W, lv0), c - 0.45, c + 0.45, 0, 2.1, "door", "승강기 문", undefined, false, W / 2);
+  };
+
+  /** Half-turn stair from storey index si (absolute) up to the next one, floor-to-floor H. */
+  const makeStair = (si: number, H: number) => {
+    const risers = Math.max(2, 2 * Math.ceil(H / CORE.maxRiser / 2));
+    const half = risers / 2, riser = H / risers, tread = CORE.tread;
+    const run = (half - 1) * tread;
+    const stairPl = s.placement(storeyPl[si]);
+    const stair = s.add(`IFCSTAIR(${s.guid()},$,${stepString("계단")},$,$,#${stairPl},$,$,.HALF_TURN_STAIR.)`);
+    contained[si].push(stair);
+    const kids: number[] = [];
+    const flight = (start: Vec2, dirv: Vec2, z0: number, name: string) => {
+      const prof: [number, number][] = [[0, 0], [0, riser]];
+      for (let i = 1; i < half; i++) prof.push([i * tread, i * riser], [i * tread, (i + 1) * riser]);
+      prof.push([run, half * riser - 0.3]);
+      const pts = [...prof, prof[0]].map(([x, y]) => `#${s.pt2(x, y)}`);
+      const prf = s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${s.add(`IFCPOLYLINE((${pts.join(",")}))`)})`);
+      const right: Vec2 = [dirv[1], -dirv[0]];
+      const pos = s.add(`IFCAXIS2PLACEMENT3D(#${s.pt3(start[0], start[1], z0)},#${s.dir(right[0], right[1], 0)},#${s.dir(dirv[0], dirv[1], 0)})`);
+      const solid = s.add(`IFCEXTRUDEDAREASOLID(#${prf},#${pos},#${s.dir(0, 0, 1)},${num(CORE.flight * MM)})`);
+      const id = s.add(`IFCSTAIRFLIGHT(${s.guid()},$,${stepString(name)},$,$,#${s.placement(storeyPl[si])},#${shape([solid])},$,${half},${half - 1},${num(riser * MM)},${num(tread * MM)},.STRAIGHT.)`);
+      pset(id, "Pset_StairFlightCommon", [["NumberOfRiser", `IFCCOUNTMEASURE(${half})`], ["NumberOfTreads", `IFCCOUNTMEASURE(${half - 1})`], ["RiserHeight", `IFCPOSITIVELENGTHMEASURE(${num(riser * MM)})`], ["TreadLength", `IFCPOSITIVELENGTHMEASURE(${num(tread * MM)})`]]);
+      kids.push(id);
+    };
+    flight(at(W, L), core.v, 0, "계단 경간 1");
+    flight(at(sw - W, L + run), mul(core.v, -1), H / 2, "계단 경간 2");
+    const landing = s.add(`IFCSLAB(${s.guid()},$,${stepString("계단참")},$,$,#${s.placement(storeyPl[si])},#${shape([s.extrude(coreRect(W, L + run, sw - W, cd - W), H / 2 - 0.15, 0.15)])},$,.LANDING.)`);
+    kids.push(landing);
+    const rail = s.add(`IFCRAILING(${s.guid()},$,${stepString("계단 난간")},$,$,#${s.placement(storeyPl[si])},#${shape([box(coreRect(sw / 2 - 0.025, L, sw / 2 + 0.025, L + run), 0, H)])},$,.GUARDRAIL.)`);
+    pset(rail, "Pset_RailingCommon", [["Height", `IFCPOSITIVELENGTHMEASURE(${num(900)})`]]);
+    pset(rail, "BuildLex_KR", [["난간위치", label("계단")]]);
+    kids.push(rail);
+    agg(stair, kids);
+  };
+
+  // ── 지하 1층 주차장 ──
+  if (bs) {
+    const h = bs.depth;
+    el(0, "IFCSLAB", "기초 슬래브", [s.extrude(bs.outline, -SLAB, SLAB)], ",.FLOOR.");
+    const o = ccw(bs.outline);
+    for (let i = 0; i < o.length; i++) {
+      const a = o[i], b = o[(i + 1) % o.length];
+      if (len(sub(b, a)) < 0.3) continue;
+      const wall = el(0, "IFCWALL", "지하 외벽", [box(seg(a, b, 0.3, 0.15), 0, h - SLAB)], ",.STANDARD.");
+      pset(wall, "Pset_WallCommon", [["IsExternal", bool(true)], ["LoadBearing", bool(true)]]);
+    }
+    coreWalls(-1, h - SLAB);
+    const sp = s.add(`IFCSPACE(${s.guid()},$,${stepString("B1-주차장")},$,$,#${s.placement(storeyPl[0])},#${shape([s.extrude(bs.outline, 0, h - SLAB)])},${stepString("주차장")},.ELEMENT.,.SPACE.,$)`);
+    spacesOf[0].push(sp);
+    pset(sp, "BuildLex_KR", [["실용도", label("주차")], ["용적률제외", bool(true)]]);
+    bs.stalls.forEach((st, i) => {
+      const id = el(0, "IFCBUILDINGELEMENTPROXY", `지하 주차구획 ${i + 1}`, [box(st, 0, 0.02)], ",.USERDEFINED.", { objectType: "주차구획" });
+      pset(id, "BuildLex_KR", [["실용도", label("주차구획")]]);
+    });
+    // 램프: 도로 쪽에서 지하 바닥까지 내려가는 경사판(단면 = 사다리꼴, 폭 방향으로 압출).
+    const r0 = bs.ramp[0], r1 = bs.ramp[1], r3 = bs.ramp[3];
+    const du = unit(sub(r1, r0)), Lr = len(sub(r1, r0)), Wr = len(sub(r3, r0));
+    const prof: [number, number][] = [[0, h], [Lr, 0], [Lr, -0.2], [0, h - 0.2]];
+    const prf = s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${s.add(`IFCPOLYLINE((${[...prof, prof[0]].map(([x, y]) => `#${s.pt2(x, y)}`).join(",")}))`)})`);
+    const right: Vec2 = [du[1], -du[0]];
+    const start: Vec2 = dot(sub(r3, r0), right) > 0 ? r0 : r3;
+    const pos = s.add(`IFCAXIS2PLACEMENT3D(#${s.pt3(start[0], start[1], 0)},#${s.dir(right[0], right[1], 0)},#${s.dir(du[0], du[1], 0)})`);
+    const solid = s.add(`IFCEXTRUDEDAREASOLID(#${prf},#${pos},#${s.dir(0, 0, 1)},${num(Wr * MM)})`);
+    const ramp = el(0, "IFCBUILDINGELEMENTPROXY", "차량 램프", [solid], ",.USERDEFINED.", { objectType: "램프" });
+    pset(ramp, "BuildLex_KR", [["실용도", label("램프")]]);
+    makeStair(0, h);
+  }
 
   v.floors.forEach((fl, k) => {
     const h = fl.height;
     // Floor slab: the plate below (terraces included); 1층은 지면 슬래브. Stair opening above the first floor.
     const slabOutline = k === 0 ? fl.plate : v.floors[k - 1].plate;
-    el(k, "IFCSLAB", k === 0 ? "기초 슬래브" : "바닥", [s.extrude(slabOutline, -SLAB, SLAB, k === 0 ? [] : [stairOpening])], ",.FLOOR.");
+    el(K(k), "IFCSLAB", k === 0 && !bs ? "기초 슬래브" : "바닥", [s.extrude(slabOutline, -SLAB, SLAB, k === 0 && !bs ? [] : holes)], ",.FLOOR.");
 
     // Exterior walls (필로티: none); windows per room so each 거실 gets ≥ 1/10 of its floor area in glazing
     // (건축법 시행령 제51조 — the 채광 rule the review applies), placed on the room's own stretch of facade.
@@ -170,7 +262,7 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
         const a = o[i], b = o[(i + 1) % o.length];
         const Lw = len(sub(b, a));
         if (Lw < 0.3) continue;
-        const wall = el(k, "IFCWALL", "외벽", [box(seg(a, b, WALL, WALL / 2), 0, h - SLAB)], ",.STANDARD.");
+        const wall = el(K(k), "IFCWALL", "외벽", [box(seg(a, b, WALL, 0), 0, h - SLAB)], ",.STANDARD.");
         pset(wall, "Pset_WallCommon", [["IsExternal", bool(true)], ["LoadBearing", bool(true)]]);
         walls.push({ id: wall, a, b, L: Lw });
       }
@@ -226,71 +318,37 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
           if (v.stalls.some(st => insideRect(st, ctr, 0.25))) continue;
           if (enclosed && insideRect(enclosed, ctr, -0.3) && pointIn(enclosed, ctr)) continue;
           const sq: Vec2[] = [[ctr[0] - 0.2, ctr[1] - 0.2], [ctr[0] + 0.2, ctr[1] - 0.2], [ctr[0] + 0.2, ctr[1] + 0.2], [ctr[0] - 0.2, ctr[1] + 0.2]];
-          el(k, "IFCCOLUMN", "기둥", [box(sq, 0, h - SLAB)], ",.COLUMN.");
+          el(K(k), "IFCCOLUMN", "기둥", [box(sq, 0, h - SLAB)], ",.COLUMN.");
         }
       }
     }
 
-    // Core walls: west, east, north of the stair (south stays open to the hall; 1층에는 공동현관 문).
+    // Core walls (south stays open to the hall; 1층에는 계단실 앞 공동현관 문).
     const coreH = h - SLAB;
-    const cw = core.width, cd = core.depth;
-    el(k, "IFCWALL", "계단실 벽", [box(coreRect(0, 0, W, cd), 0, coreH)], ",.STANDARD.");
-    el(k, "IFCWALL", "계단실 벽", [box(coreRect(cw - W, 0, cw, cd), 0, coreH)], ",.STANDARD.");
-    el(k, "IFCWALL", "계단실 벽", [box(coreRect(W, cd - W, cw - W, cd), 0, coreH)], ",.STANDARD.");
+    coreWalls(k, coreH);
     if (k === 0) {
-      const a = at(0, 0), b = at(cw, 0);
-      const front = el(k, "IFCWALL", "공동현관 벽", [box(coreRect(W, 0, cw - W, W), 0, coreH)], ",.STANDARD.");
-      // Door centred in the core front (outline-style helper expects the wall to run along a→b on its inner side).
-      const dWidth = 1.2, c = cw / 2;
-      fill(k, front, a, b, c - dWidth / 2, c + dWidth / 2, 0, 2.1, "door", "공동현관", id => pset(id, "BuildLex_KR", [["주출입구", bool(true)], ["유효폭", len_(1.1)]]));
+      const a = at(0, 0), b = at(sw, 0);
+      const front = el(K(k), "IFCWALL", "공동현관 벽", [box(coreRect(W, 0, sw - W, W), 0, coreH)], ",.STANDARD.");
+      const dWidth = 1.2, c = sw / 2;
+      fill(k, front, a, b, c - dWidth / 2, c + dWidth / 2, 0, 2.1, "door", "공동현관", id => pset(id, "BuildLex_KR", [["주출입구", bool(true)], ["유효폭", len_(1.1)]]), true, W / 2);
     }
 
     // Spaces.
     for (const sp of fl.spaces) {
-      const pl = s.placement(storeyPl[k]);
-      const id = s.add(`IFCSPACE(${s.guid()},$,${stepString(sp.name)},$,$,#${pl},#${shape([s.extrude(sp.outline, 0, h - SLAB)])},${stepString(sp.use === "거실" ? (fl.use === "근린생활시설" ? "근린생활시설" : "세대") : sp.use)},.ELEMENT.,.SPACE.,$)`);
-      spacesOf[k].push(id);
-      pset(id, "BuildLex_KR", [["실용도", label(sp.use)], ...(sp.unit && fl.use === "주택" ? [["세대번호", label(sp.unit)] as [string, string]] : [])]);
+      const pl = s.placement(storeyPl[K(k)]);
+      const long = sp.use === "거실" ? (fl.use === "근린생활시설" ? "근린생활시설" : `${fl.use === "오피스텔" ? "오피스텔" : "세대"}${sp.type ? ` ${sp.type}` : ""}`) : sp.use;
+      const id = s.add(`IFCSPACE(${s.guid()},$,${stepString(sp.name)},$,$,#${pl},#${shape([s.extrude(sp.outline, 0, h - SLAB)])},${stepString(long)},.ELEMENT.,.SPACE.,$)`);
+      spacesOf[K(k)].push(id);
+      const isUnit = sp.unit && (fl.use === "주택" || fl.use === "오피스텔");
+      pset(id, "BuildLex_KR", [["실용도", label(sp.use)], ...(isUnit ? [["세대번호", label(sp.unit!)] as [string, string]] : []), ...(sp.exclusive && sp.use === "거실" ? [["전용면적", `IFCAREAMEASURE(${num(sp.exclusive)})`] as [string, string]] : [])]);
     }
 
     // Stair from this floor to the next.
-    if (k < v.floors.length - 1) {
-      const H = h;
-      const risers = Math.max(2, 2 * Math.ceil(H / CORE.maxRiser / 2));
-      const half = risers / 2, riser = H / risers, tread = CORE.tread;
-      const run = (half - 1) * tread;
-      const stairPl = s.placement(storeyPl[k]);
-      const stair = s.add(`IFCSTAIR(${s.guid()},$,${stepString("계단")},$,$,#${stairPl},$,$,.HALF_TURN_STAIR.)`);
-      contained[k].push(stair);
-      const kids: number[] = [];
-      const flight = (start: Vec2, dirv: Vec2, z0: number, name: string) => {
-        const prof: [number, number][] = [[0, 0], [0, riser]];
-        for (let i = 1; i < half; i++) prof.push([i * tread, i * riser], [i * tread, (i + 1) * riser]);
-        prof.push([run, half * riser - 0.3]);
-        const pts = [...prof, prof[0]].map(([x, y]) => `#${s.pt2(x, y)}`);
-        const prf = s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${s.add(`IFCPOLYLINE((${pts.join(",")}))`)})`);
-        const right: Vec2 = [dirv[1], -dirv[0]];
-        const pos = s.add(`IFCAXIS2PLACEMENT3D(#${s.pt3(start[0], start[1], z0)},#${s.dir(right[0], right[1], 0)},#${s.dir(dirv[0], dirv[1], 0)})`);
-        const solid = s.add(`IFCEXTRUDEDAREASOLID(#${prf},#${pos},#${s.dir(0, 0, 1)},${num(CORE.flight * MM)})`);
-        const id = s.add(`IFCSTAIRFLIGHT(${s.guid()},$,${stepString(name)},$,$,#${s.placement(storeyPl[k])},#${shape([solid])},$,${half},${half - 1},${num(riser * MM)},${num(tread * MM)},.STRAIGHT.)`);
-        pset(id, "Pset_StairFlightCommon", [["NumberOfRiser", `IFCCOUNTMEASURE(${half})`], ["NumberOfTreads", `IFCCOUNTMEASURE(${half - 1})`], ["RiserHeight", `IFCPOSITIVELENGTHMEASURE(${num(riser * MM)})`], ["TreadLength", `IFCPOSITIVELENGTHMEASURE(${num(tread * MM)})`]]);
-        kids.push(id);
-      };
-      const vv: Vec2 = core.v, mv: Vec2 = mul(core.v, -1);
-      flight(at(W, L), vv, 0, "계단 경간 1");
-      flight(at(cw - W, L + run), mv, H / 2, "계단 경간 2");
-      const landing = s.add(`IFCSLAB(${s.guid()},$,${stepString("계단참")},$,$,#${s.placement(storeyPl[k])},#${shape([s.extrude(coreRect(W, L + run, cw - W, cd - W), H / 2 - 0.15, 0.15)])},$,.LANDING.)`);
-      kids.push(landing);
-      const rail = s.add(`IFCRAILING(${s.guid()},$,${stepString("계단 난간")},$,$,#${s.placement(storeyPl[k])},#${shape([box(coreRect(cw / 2 - 0.025, L, cw / 2 + 0.025, L + run), 0, H)])},$,.GUARDRAIL.)`);
-      pset(rail, "Pset_RailingCommon", [["Height", `IFCPOSITIVELENGTHMEASURE(${num(900)})`]]);
-      pset(rail, "BuildLex_KR", [["난간위치", label("계단")]]);
-      kids.push(rail);
-      agg(stair, kids);
-    }
+    if (k < v.floors.length - 1) makeStair(K(k), h);
 
     // Terrace guards on this floor (roof of the floor below).
     for (const [a, b] of fl.terraceEdges) {
-      const r = el(k, "IFCRAILING", "노대 난간", [box(seg(a, b, 0.05, 0.1), 0, 1.2)], ",.GUARDRAIL.");
+      const r = el(K(k), "IFCRAILING", "노대 난간", [box(seg(a, b, 0.05, 0.1), 0, 1.2)], ",.GUARDRAIL.");
       pset(r, "Pset_RailingCommon", [["Height", `IFCPOSITIVELENGTHMEASURE(${num(1200)})`], ["IsExternal", bool(true)]]);
       pset(r, "BuildLex_KR", [["난간위치", label("노대")]]);
     }
@@ -298,23 +356,23 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
 
   // Roof slab + roof guard on the top storey.
   const top = v.floors.length - 1, tf = v.floors[top];
-  el(top, "IFCSLAB", "지붕", [s.extrude(tf.outline, tf.height - SLAB, SLAB)], ",.ROOF.");
+  el(K(top), "IFCSLAB", "지붕", [s.extrude(tf.outline, tf.height - SLAB, SLAB)], ",.ROOF.");
   const o = ccw(tf.outline);
   for (let i = 0; i < o.length; i++) {
     const a = o[i], b = o[(i + 1) % o.length];
     if (len(sub(b, a)) < 0.3) continue;
-    const r = el(top, "IFCRAILING", "옥상 난간", [box(seg(a, b, 0.05, 0.1), tf.height, 1.2)], ",.GUARDRAIL.");
+    const r = el(K(top), "IFCRAILING", "옥상 난간", [box(seg(a, b, 0.05, 0.1), tf.height, 1.2)], ",.GUARDRAIL.");
     pset(r, "Pset_RailingCommon", [["Height", `IFCPOSITIVELENGTHMEASURE(${num(1200)})`], ["IsExternal", bool(true)]]);
     pset(r, "BuildLex_KR", [["난간위치", label("옥상")]]);
   }
 
   // Ground: parking stalls and landscape (not part of the building mass).
   v.stalls.forEach((st, i) => {
-    const id = el(0, "IFCBUILDINGELEMENTPROXY", `주차구획 ${i + 1}`, [box(st, 0, 0.02)], ",.USERDEFINED.", { objectType: "주차구획" });
+    const id = el(K(0), "IFCBUILDINGELEMENTPROXY", `주차구획 ${i + 1}`, [box(st, 0, 0.02)], ",.USERDEFINED.", { objectType: "주차구획" });
     pset(id, "BuildLex_KR", [["실용도", label("주차구획")]]);
   });
   v.landscape.forEach(r => {
-    const id = el(0, "IFCBUILDINGELEMENTPROXY", "조경", [box(r, 0, 0.3)], ",.USERDEFINED.", { objectType: "조경" });
+    const id = el(K(0), "IFCBUILDINGELEMENTPROXY", "조경", [box(r, 0, 0.3)], ",.USERDEFINED.", { objectType: "조경" });
     pset(id, "BuildLex_KR", [["실용도", label("조경")]]);
   });
 

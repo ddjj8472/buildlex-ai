@@ -13,7 +13,7 @@ export const POST = phaseHandler<{ text?: string; ai?: boolean }, unknown>("요�
   const rules = parseBriefRules(text);
   if (body.ai === false || !hasLLM() || isMock()) return rules;
   try {
-    const raw = await generateJSON<Record<string, unknown>>(briefPrompt(text), { timeoutMs: 9000, signal, allowLite: true, maxTokens: 400 });
+    const raw = await generateJSON<Record<string, unknown>>(briefPrompt(text), { timeoutMs: 9000, signal, allowLite: true, maxTokens: 700 });
     return mergeBrief(rules, raw || {});
   } catch (e) {
     return { ...rules, notes: [...rules.notes, `AI 해석 대신 규칙 해석을 썼습니다(${(e instanceof Error ? e.message : String(e)).slice(0, 60)}).`] };

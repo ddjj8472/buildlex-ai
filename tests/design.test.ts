@@ -10,7 +10,7 @@ import { readIfc } from "../lib/bim/ifc-read.ts";
 import { reviewBim } from "../lib/bim/rules.ts";
 import { parseBriefRules } from "../lib/design/brief.ts";
 import { area } from "../lib/design/geom2d.ts";
-import { generateAll, groundArea, northClip, parkingRequired, rectSite, repairTweak } from "../lib/design/generate.ts";
+import { generateCandidates, generateVariant, groundArea, northClip, parkingRequired, rectSite, repairTweak } from "../lib/design/generate.ts";
 import { designToIfc, stepString } from "../lib/design/ifc-write.ts";
 import { designLimits } from "../lib/design/limits.ts";
 import type { DesignBrief, DesignLimits, DesignSite } from "../lib/design/types.ts";
@@ -28,10 +28,11 @@ test("정북 사선: 높이 10m 이하 1.5m, 초과 부분 높이의 1/2 — 북
   assert.equal(Math.round(area(g)), 16 * 18); // 사방 1m
   const at9 = northClip(g, site, l, 9);
   const at14 = northClip(g, site, l, 14);
-  // 9m: 북측 경계(y=20)에서 1.5m → y ≤ 18.5 (공지 1m보다 0.5m 더), 14m: 7m → y ≤ 13
-  assert.equal(Math.round(area(at9)), 16 * 17.5);
-  assert.ok(Math.abs(Math.max(...at9.map(p => p[1])) - 18.5) < 1e-6);
-  assert.ok(Math.abs(Math.max(...at14.map(p => p[1])) - (20 - 7)) < 1e-6);
+  // 9m: 북측 경계(y=20)에서 1.5m → y ≤ 18.5 (공지 1m보다 0.5m 더), 14m: 7m → y ≤ 13.
+  // 바닥판 외곽선은 외벽 중심선이라 벽 바깥면(+0.1m)까지 들어가도록 0.15m를 더 띄운다.
+  assert.equal(Math.round(area(at9)), Math.round(16 * (17.5 - 0.15)));
+  assert.ok(Math.abs(Math.max(...at9.map(p => p[1])) - (18.5 - 0.15)) < 1e-3);
+  assert.ok(Math.abs(Math.max(...at14.map(p => p[1])) - (20 - 7 - 0.15)) < 1e-3);
 });
 
 test("주차: 전용면적 합계 ÷ 지역 기준과 세대당 최소(60㎡ 이하 0.7대) 중 큰 값, 끝수는 1대", () => {
@@ -68,6 +69,9 @@ const CASES: { name: string; site: DesignSite; brief: DesignBrief }[] = [
   { name: "부정형 두 면 도로, 1층 근생", site: { zone: "제2종일반주거지역", region: "서울특별시/강남구", polygon: [[0, 0], [24, 2], [22, 21], [3, 19]], area: 407.5, roads: [{ edge: 0, width: 6 }, { edge: 1, width: 4 }] }, brief: brief({ ground: "근린생활시설", unitArea: 59 }) },
   { name: "18×20 지역 미지정, 5층 요청, 투룸 45㎡(작은 세대 → 채광창·주차가 빡빡함)", site: rectSite(18, 20, { side: "남", width: 6 }, { zone: "제2종일반주거지역" }), brief: brief({ floors: 5, unitArea: 45 }) },
   { name: "준주거 근생 6층", site: rectSite(20, 25, { side: "동", width: 10 }, { zone: "준주거지역", region: "서울특별시/강남구" }), brief: brief({ use: "근린생활시설", ground: "근린생활시설", storeyHeight: 3.6, floors: 6 }) },
+  { name: "ㄱ자(오목) 대지, 59/49㎡ 타입 6:4", site: { zone: "제2종일반주거지역", region: "서울특별시/강남구", polygon: [[0, 0], [30, 0], [30, 12], [14, 12], [14, 26], [0, 26]], area: 556, roads: [{ edge: 0, width: 8 }] }, brief: brief({ unitArea: 55, unitTypes: [{ area: 59, share: 0.6 }, { area: 49, share: 0.4 }] }) },
+  { name: "준주거 오피스텔 8층(승강기·중복도·1~2층 근생)", site: rectSite(22, 28, { side: "남", width: 12 }, { zone: "준주거지역", region: "서울특별시/강남구" }), brief: brief({ use: "오피스텔", ground: "근린생활시설", retailUpper: 1, floors: 8, unitArea: 28, unitTypes: [{ area: 25, share: 0.6 }, { area: 35, share: 0.4 }], storeyHeight: 3.0 }) },
+  { name: "지하 주차장 오피스텔 30×26", site: rectSite(30, 26, { side: "남", width: 10 }, { zone: "준주거지역", region: "서울특별시/강남구" }), brief: brief({ use: "오피스텔", ground: "근린생활시설", floors: 7, unitArea: 30, parking: "지하", forms: ["step", "box"], storeyHeight: 3.0 }) },
 ];
 // Rules the generator is responsible for: these must PASS (or be not applicable), never FAIL/UNCLEAR.
 const OWNED = ["2A", "2B", "3A", "3B", "B-NORTH", "B-EGRESS-DIST", "B-EGRESS-COUNT", "B-STAIR-WIDTH", "B-STAIR-STEP", "B-STAIR-LANDING", "B-STAIR-GUARD", "B-CORRIDOR", "B-CEILING", "B-DAYLIGHT-WINDOW", "B-GUARD", "B-DOOR", "B-PARKING-STALL"];
@@ -75,26 +79,51 @@ const OWNED = ["2A", "2B", "3A", "3B", "B-NORTH", "B-EGRESS-DIST", "B-EGRESS-COU
 for (const c of CASES) {
   test(`생성 → IFC → BIM 검토: ${c.name}`, async () => {
     const l = await designLimits({ zone: c.site.zone, region: c.site.region, siteArea: c.site.area, use: c.brief.use });
-    const all = generateAll(c.site, l, c.brief);
-    for (const { strategy, result } of all) {
-      assert.ok(!("error" in result), `${strategy}: ${"error" in result ? result.error : ""}`);
-      if ("error" in result) continue;
+    const { candidates, failed } = generateCandidates(c.site, l, c.brief);
+    assert.ok(candidates.length >= 2, `후보 ${candidates.length}개, 실패: ${failed.map(f => `${f.form} ${f.error}`).join("; ")}`);
+    // 형태마다 가장 큰 안 하나씩 판정한다.
+    const seen = new Set<string>();
+    for (const cand of candidates) {
+      if (seen.has(cand.form)) continue;
+      seen.add(cand.form);
+      const result = cand.variant, tag = cand.id;
       const m = result.metrics;
-      assert.ok(m.bcr <= l.bcr && m.far <= l.far, `${strategy} 건폐율 ${m.bcr} 용적률 ${m.far}`);
-      assert.ok(m.parkingProvided >= m.parkingRequired, `${strategy} 주차 ${m.parkingProvided}/${m.parkingRequired}`);
-      if (c.brief.use === "다세대주택") assert.ok(m.housingFloors <= 4, `${strategy} 주택 층수 ${m.housingFloors}`);
+      assert.ok(m.bcr <= l.bcr && m.far <= l.far, `${tag} 건폐율 ${m.bcr} 용적률 ${m.far}`);
+      assert.ok(m.parkingProvided >= m.parkingRequired, `${tag} 주차 ${m.parkingProvided}/${m.parkingRequired}`);
+      if (c.brief.use === "다세대주택") assert.ok(m.housingFloors <= 4, `${tag} 주택 층수 ${m.housingFloors}`);
       const facts = analyze(readIfc(api, new Uint8Array(Buffer.from(designToIfc(c.site, c.brief, result)))), { file: "gen.ifc" }).facts;
-      assert.equal(facts.storeys.length, result.floors.length);
-      assert.equal(facts.parking.length, result.stalls.length);
-      if (result.floors.length > 1) assert.equal(facts.stairs.length, result.floors.length - 1);
+      assert.equal(facts.storeys.length, result.floors.length + (result.basement ? 1 : 0));
+      assert.equal(facts.parking.length, result.stalls.length + (result.basement?.stalls.length ?? 0));
+      assert.equal(facts.stairs.length, result.floors.length - 1 + (result.basement ? 1 : 0));
       const r = await reviewBim({ facts, region: c.site.region });
       // 지역이 없으면 조경 비율(조례 위임)은 정할 수 없어 3B는 '확인 필요'가 맞다.
       const owned = c.site.region ? OWNED : OWNED.filter(x => x !== "3B");
       const bad = r.rules.filter(x => owned.includes(x.check_id) && (x.status === "FAIL" || x.status === "UNCLEAR"));
-      assert.deepEqual(bad.map(x => `${x.check_id} ${x.status} ${x.issues[0]?.title || ""}`), [], `${strategy}`);
-      assert.equal(r.rules.filter(x => x.status === "FAIL").length, 0, `${strategy} FAIL`);
+      assert.deepEqual(bad.map(x => `${x.check_id} ${x.status} ${x.issues[0]?.title || ""}`), [], `${tag}`);
+      assert.equal(r.rules.filter(x => x.status === "FAIL").length, 0, `${tag} FAIL: ${r.rules.filter(x => x.status === "FAIL").map(x => x.check_id).join(",")}`);
       // 생성기가 계산한 면적과 리더가 다시 잰 면적이 맞는다(±3%).
-      assert.ok(Math.abs(facts.building.footprint - m.footprint) / m.footprint < 0.03, `${strategy} 건축면적 ${facts.building.footprint} vs ${m.footprint}`);
+      assert.ok(Math.abs(facts.building.footprint - m.footprint) / m.footprint < 0.03, `${tag} 건축면적 ${facts.building.footprint} vs ${m.footprint}`);
     }
   });
 }
+
+test("세대 타입 믹스: 요청 비율에 가깝게 나눈다", async () => {
+  const c = CASES.find(x => x.name.startsWith("ㄱ자"))!;
+  const l = await designLimits({ zone: c.site.zone, region: c.site.region, siteArea: c.site.area, use: c.brief.use });
+  const v = generateVariant(c.site, l, c.brief, "step");
+  assert.ok(!("error" in v));
+  if ("error" in v) return;
+  const n59 = v.units.filter(u => u.type === "59타입").length, n = v.units.length;
+  assert.ok(n >= 4, `세대 ${n}`);
+  assert.ok(Math.abs(n59 / n - 0.6) <= 0.25, `59타입 ${n59}/${n}`);
+});
+
+test("오목 대지: 건축면적이 대지 밖으로 나가지 않는다", async () => {
+  const c = CASES.find(x => x.name.startsWith("ㄱ자"))!;
+  const l = await designLimits({ zone: c.site.zone, region: c.site.region, siteArea: c.site.area, use: c.brief.use });
+  const g = groundArea(c.site, l);
+  // 오목 꼭짓점 주변까지 정확히 1m씩 띄운다: 556 − 둘레×1 + 모서리 보정 ≈ 450㎡ 안팎
+  assert.ok(area(g) > 430 && area(g) < 470, `${area(g)}`);
+  // 오목 꼭짓점(14,12)에서는 경계선까지 거리 1m → 모서리가 둥글게 남는다.
+  for (const p of g) if (p[0] > 13 && p[1] > 11) assert.ok(Math.hypot(p[0] - 14, p[1] - 12) >= 0.97, `오목 모서리 침범 ${p}`);
+});

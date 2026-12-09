@@ -31,7 +31,7 @@ export function parkingClass(region: Region | null): { label: string; per: numbe
 
 export async function designLimits(input: { zone: string; region?: string; siteArea: number; use: DesignUse; gfaGuess?: number; site?: SiteInfo }): Promise<DesignLimits> {
   const region = input.region ? listRegions().find(r => r.key === input.region) || resolveRegion(input.region) : null;
-  const use = input.use === "다세대주택" ? "공동주택(다세대주택)" : "제2종 근린생활시설";
+  const use = input.use === "다세대주택" ? "공동주택(다세대주택)" : input.use === "오피스텔" ? "업무시설(오피스텔)" : "제2종 근린생활시설";
   const gfa = input.gfaGuess ?? input.siteArea * 2;
   // Probe values: tiny 건축면적·연면적 so every limit comes back as a threshold, not a verdict.
   const v: ProjectValues = {
@@ -55,6 +55,19 @@ export async function designLimits(input: { zone: string; region?: string; siteA
 
   const l3b = item("3B");
   const landscapePercent = l3b?.status === "NOT_APPLICABLE" ? 0 : l3b?.threshold ? (l3b.threshold.value / input.siteArea) * 100 : 0;
+  // 조례 조경 비율은 연면적 구간별로 달라진다(예: 1천㎡·2천㎡) — 구간 경계 근처를 찍어 표로 만든다.
+  const tiers: { gfa: number; percent: number }[] = [];
+  const c3b = checkById("3B");
+  if (c3b) {
+    for (const g of [0, 200, 500, 1000, 1500, 2000, 3000, 5000, 10000, 20000]) {
+      const pv: ProjectValues = { ...v, 연면적: fv(Math.max(1, g), "㎡") };
+      const pst = await nationalCompliance([c3b], pv, []);
+      const pct = cityCompliance([c3b], pv, region, pst);
+      const it = finalItems({ scope: "state", items: pst, notes: [] }, { scope: "city", items: pct, notes: [] }).find(i => i.check_id === "3B");
+      const pc = it?.status === "NOT_APPLICABLE" ? 0 : it?.threshold ? Math.round((it.threshold.value / input.siteArea) * 10000) / 100 : landscapePercent;
+      if (!tiers.length || tiers[tiers.length - 1].percent !== pc) tiers.push({ gfa: g, percent: pc });
+    }
+  }
   if (l3b && l3b.status !== "NOT_APPLICABLE" && !l3b.threshold) notes.push("조례 조경 비율을 읽지 못했습니다 — 조경 면적은 검토자 확인이 필요합니다.");
 
   // 정북 일조: ordinance wording first, else 시행령 제86조①.
@@ -94,7 +107,7 @@ export async function designLimits(input: { zone: string; region?: string; siteA
     bcr, far, north,
     light: { applies: input.use === "다세대주택", factor: lightFactor, minGap: 1 },
     setback: { road: 1.0, adjacent: 1.0 },
-    landscape: { percent: Math.round(landscapePercent * 100) / 100, minSite: 200 },
+    landscape: { percent: Math.round(landscapePercent * 100) / 100, minSite: 200, ...(tiers.length > 1 ? { tiers } : {}) },
     housing: { maxFloors: 4, maxArea: 660 },
     parking: { per: pc.per, perLarge: pc.perLarge, minPerUnit: 1, minPerSmallUnit: 0.7, regionClass: pc.label, retailPer: retail.per ?? 200 },
     maxHeight, maxFloors,
