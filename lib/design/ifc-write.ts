@@ -88,7 +88,7 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
 
   // ── site / building ──
   const sitePl = s.placement(null);
-  const siteRep = s.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${s.add(`IFCSHAPEREPRESENTATION(#${foot},'FootPrint','Curve2D',(#${s.polyline(ccw(site.polygon))}))`)}))`);
+  const siteRep = s.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${s.add(`IFCSHAPEREPRESENTATION(#${foot},'FootPrint','Curve2D',(#${s.polyline(site.polygon)}))`)}))`);
   const siteE = s.add(`IFCSITE(${s.guid()},$,${stepString("대지")},$,$,#${sitePl},#${siteRep},$,.ELEMENT.,$,$,$,$,$)`);
   const road = site.roads.length ? Math.max(...site.roads.map(r => r.width)) : undefined;
   const p = ccw(site.polygon);
@@ -96,7 +96,7 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
   pset(siteE, "BuildLex_KR", [
     ["대지위치", label(site.address || site.regionLabel || "")], ["용도지역", label(site.zone)],
     ["대지면적", `IFCAREAMEASURE(${num(site.area)})`],
-    ...(road ? [["전면도로폭", len_(road)] as [string, string], ["접도길이", len_(frontage)] as [string, string]] : []),
+    ...(road ? [["전면도로폭", len_(road)] as [string, string], ["접도길이", len_(frontage)] as [string, string], ["도로접변", label(site.roads.map(r => `${r.edge}:${r.width}`).join(","))] as [string, string]] : []),
   ]);
   const bldPl = s.placement(sitePl);
   const bld = s.add(`IFCBUILDING(${s.guid()},$,${stepString(v.metrics.type)},$,$,#${bldPl},$,$,.ELEMENT.,$,$,$)`);

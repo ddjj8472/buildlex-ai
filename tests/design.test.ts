@@ -74,7 +74,7 @@ const CASES: { name: string; site: DesignSite; brief: DesignBrief }[] = [
   { name: "지하 주차장 오피스텔 30×26", site: rectSite(30, 26, { side: "남", width: 10 }, { zone: "준주거지역", region: "서울특별시/강남구" }), brief: brief({ use: "오피스텔", ground: "근린생활시설", floors: 7, unitArea: 30, parking: "지하", forms: ["step", "box"], storeyHeight: 3.0 }) },
 ];
 // Rules the generator is responsible for: these must PASS (or be not applicable), never FAIL/UNCLEAR.
-const OWNED = ["2A", "2B", "3A", "3B", "B-NORTH", "B-EGRESS-DIST", "B-EGRESS-COUNT", "B-STAIR-WIDTH", "B-STAIR-STEP", "B-STAIR-LANDING", "B-STAIR-GUARD", "B-CORRIDOR", "B-CEILING", "B-DAYLIGHT-WINDOW", "B-GUARD", "B-DOOR", "B-PARKING-STALL"];
+const OWNED = ["2A", "2B", "3A", "3B", "B-NORTH", "B-LIGHT", "B-EGRESS-DIST", "B-EGRESS-COUNT", "B-STAIR-WIDTH", "B-STAIR-STEP", "B-STAIR-LANDING", "B-STAIR-GUARD", "B-CORRIDOR", "B-CEILING", "B-DAYLIGHT-WINDOW", "B-GUARD", "B-DOOR", "B-PARKING-STALL"];
 
 for (const c of CASES) {
   test(`생성 → IFC → BIM 검토: ${c.name}`, async () => {
@@ -126,4 +126,13 @@ test("오목 대지: 건축면적이 대지 밖으로 나가지 않는다", asyn
   assert.ok(area(g) > 430 && area(g) < 470, `${area(g)}`);
   // 오목 꼭짓점(14,12)에서는 경계선까지 거리 1m → 모서리가 둥글게 남는다.
   for (const p of g) if (p[0] > 13 && p[1] > 11) assert.ok(Math.hypot(p[0] - 14, p[1] - 12) >= 0.97, `오목 모서리 침범 ${p}`);
+});
+
+test("동지 태양 위치(진태양시): 정오 고도 = 90 − 위도 − 23.44°, 정남", async () => {
+  const { solsticeSun } = await import("../lib/bim/sun.ts");
+  const noon = solsticeSun(12, 37.5);
+  assert.ok(Math.abs(noon.alt - (90 - 37.5 - 23.44)) < 0.05, `${noon.alt}`);
+  assert.ok(Math.abs(noon.az - 180) < 0.5, `${noon.az}`);
+  const nine = solsticeSun(9, 37.5);
+  assert.ok(nine.az < 180 && nine.az > 120 && nine.alt > 10 && nine.alt < 20, `${nine.az} ${nine.alt}`);
 });

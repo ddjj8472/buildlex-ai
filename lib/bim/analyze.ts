@@ -11,6 +11,7 @@
 //   • 계단·복도·채광·주차 per-element shapes (min-area rectangles, tread clustering, window ↔ room)
 import { constructionFacts } from "./construction-facts.ts";
 import { asBool, classifySpace, krValue, KR_PROPS } from "./convention.ts";
+import { type Occluder, solsticeHours } from "./sun.ts";
 import { bottomFace, centerOf, components, convexHull, countCells, Grid, median, minAreaRect, perimeter, planDistance, polygonArea, rasterSegments, rasterTriangles, rayToPolygon, rectWidth, slice, walkDistances, xyPoints, type Mesh } from "./geometry.ts";
 import type { BimFacts, DoorFact, EgressFact, EgressField, ElemRef, FlightFact, NorthPoint, ParkingFact, ParsedElement, ParsedModel, PropValue, RailingFact, SpaceFact, StairFact, StoreyFact, Vec2, Vec3 } from "./types.ts";
 
@@ -378,6 +379,70 @@ export function analyze(model: ParsedModel, opts: AnalyzeOptions = {}): { facts:
     } else north.reason = "건물 정점에서 정북 방향으로 대지경계선을 찾지 못했습니다.";
   } else north.reason = "대지경계선이 없습니다.";
 
+  // ── 채광 일조(시행령 제86조③1) + 인접 대지 동지 일조시간(판례, 참고) ──
+  report("채광 일조", 0.96);
+  const roadEdges = new Map<number, number>();
+  for (const part of String(krOut["도로접변"] ?? "").split(/[,;\s]+/)) { const mm = part.match(/^(\d+):(\d+(?:\.\d+)?)$/); if (mm) roadEdges.set(Number(mm[1]), Number(mm[2])); }
+  const daylight: BimFacts["daylight"] = { windows: [], roadsKnown: roadEdges.size > 0 };
+  if (boundary && boundary.length >= 3) {
+    const solid = massing.filter(e => e.kind !== "railing" && e.max[2] > groundZ + 0.3);
+    const inMesh = (mesh: Mesh, x: number, y: number) => {
+      const p = mesh.positions, ix = mesh.indices;
+      for (let k = 0; k < ix.length; k += 3) {
+        const a = ix[k] * 3, b = ix[k + 1] * 3, c = ix[k + 2] * 3;
+        const d1 = (x - p[b]) * (p[a + 1] - p[b + 1]) - (p[a] - p[b]) * (y - p[b + 1]);
+        const d2 = (x - p[c]) * (p[b + 1] - p[c + 1]) - (p[b] - p[c]) * (y - p[c + 1]);
+        const d3 = (x - p[a]) * (p[c + 1] - p[a + 1]) - (p[c] - p[a]) * (y - p[a + 1]);
+        const neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+        if (!(neg && pos) && (d1 || d2 || d3)) return true;
+      }
+      return false;
+    };
+    const heightAt = (x: number, y: number) => { let h = 0; for (const e of solid) { if (x < e.min[0] || x > e.max[0] || y < e.min[1] || y > e.max[1] || e.max[2] - groundZ <= h) continue; if (inMesh(meshOf(e)!, x, y)) h = e.max[2] - groundZ; } return h; };
+    const rayEdge = (px: number, py: number, d: Vec2) => {
+      let best: { t: number; edge: number } | null = null;
+      for (let i = 0; i < boundary.length; i++) {
+        const [ax, ay] = boundary[i], [bx, by] = boundary[(i + 1) % boundary.length];
+        const ex = bx - ax, ey = by - ay, den = d[0] * ey - d[1] * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((ax - px) * ey - (ay - py) * ex) / den, u = ((ax - px) * d[1] - (ay - py) * d[0]) / den;
+        if (t >= -1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && (!best || t < best.t)) best = { t: Math.max(0, t), edge: i };
+      }
+      return best;
+    };
+    for (const w of elements.filter(e => e.kind === "window")) {
+      const st = storeyFacts.find(s => s.id === w.storey);
+      if (!st?.above) continue;
+      const r = minAreaRect(xyPoints(meshOf(w)!));
+      const [cx, cy] = r.center;
+      let room = -1, side = 0;
+      for (const sgn of [1, -1]) { const k = labelAt(w.storey, cx + r.v[0] * 0.5 * sgn, cy + r.v[1] * 0.5 * sgn); if (k >= 0) { room = k; side = sgn; break; } }
+      if (room < 0) continue;
+      const out: Vec2 = [-r.v[0] * side, -r.v[1] * side];
+      const hit = rayEdge(cx, cy, out);
+      const h = Math.max(heightAt(cx - out[0] * 0.35, cy - out[1] * 0.35), w.max[2] - groundZ);
+      daylight.windows.push({ ref: ref(w), at: [cx, cy, (w.min[2] + w.max[2]) / 2], normal: [round(out[0], 4), round(out[1], 4)], storey: st.name, habitable: spaceFacts[room].use === "거실", h: round(h, 3), d: hit ? round(hit.t, 3) : null, edge: hit?.edge ?? null, ...(hit && roadEdges.has(hit.edge) ? { road: roadEdges.get(hit.edge) } : {}) });
+    }
+    // 인접 대지(도로가 아닌 변) 2m 바깥, 높이 1.5m(이웃 1층 창)에서 동지 일조시간.
+    const pts: Vec3[] = [];
+    const ccwSign = Math.sign(boundary.reduce((a, p, i) => { const q = boundary[(i + 1) % boundary.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) || 1;
+    boundary.forEach((a, i) => {
+      if (roadEdges.has(i)) return;
+      const b = boundary[(i + 1) % boundary.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 1) return;
+      const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+      const nx = uy * ccwSign, ny = -ux * ccwSign; // outward
+      const n = Math.max(1, Math.round(L / 2));
+      for (let j = 0; j < n; j++) { const t = (j + 0.5) * (L / n); pts.push([a[0] + ux * t + nx * 2, a[1] + uy * t + ny * 2, groundZ + 1.5]); }
+    });
+    if (pts.length && solid.length) {
+      const occ: Occluder[] = solid.map(e => ({ min: e.min, max: e.max, mesh: meshOf(e)! }));
+      const res = solsticeHours(pts.slice(0, 160), occ, model.north);
+      daylight.sun = { lat: 37.5, sampled: res.length, points: res.sort((a, b) => a.continuous - b.continuous || a.total - b.total).slice(0, 40).map(p => ({ ...p, at: [round(p.at[0], 3), round(p.at[1], 3), round(p.at[2], 3)] as Vec3 })) };
+    }
+  } else daylight.reason = "대지경계선이 없습니다.";
+
   // ── 시공 단계: slab edges, openings, excavation depth ──
   report("시공 단계 형상", 0.97);
   let construction: BimFacts["construction"];
@@ -397,7 +462,7 @@ export function analyze(model: ParsedModel, opts: AnalyzeOptions = {}): { facts:
       grossFloorArea: round(gfa, 2), farFloorArea: round(farArea, 2), farExcluded,
       landscapeArea, landscape: landscapeEls.map(ref),
     },
-    storeys: storeyFacts, spaces: spaceFacts, stairs, doors, railings, parking, egress, north, quality, construction,
+    storeys: storeyFacts, spaces: spaceFacts, stairs, doors, railings, parking, egress, north, daylight, quality, construction,
   };
   report("완료", 1);
   return { facts, fields };
