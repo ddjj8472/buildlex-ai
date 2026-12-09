@@ -1,0 +1,38 @@
+{
+  "manifest_version": "0.2",
+  "name": "buildlex",
+  "display_name": "BuildLex 건축 법규 검토",
+  "version": "1.0.0",
+  "description": "웹 BuildLex와 같은 엔진으로 IFC 법규 검토·법규 질문·대지 한도·시공 점검계획을 Claude에서 도구로 씁니다. Revit MCP와 함께 쓰면 위반 부재를 Revit에서 바로 선택·수정할 수 있습니다.",
+  "long_description": "IFC 측정(web-ifc)은 이 컴퓨터에서, 법규 판정·근거 조문·조례·AI 답변은 배포된 BuildLex 서버에서 합니다. 서버의 규칙·코퍼스가 바뀌면 이 확장도 그대로 따라갑니다. 검토 결과에는 위반 부재의 Revit ElementId(IFC Tag)와 IFC GUID가 들어 있어 Revit MCP(RevitCortex 등)로 그 부재를 선택할 수 있습니다.",
+  "author": { "name": "건축시스템설계 SYS팀" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "BUILDLEX_URL": "${user_config.server_url}",
+        "BUILDLEX_BYPASS": "${user_config.bypass_token}",
+        "BUILDLEX_REGION": "${user_config.default_region}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "review_ifc", "description": "IFC 파일 법규 검토(규칙별 판정·근거 조문·위반 부재 Revit ElementId)" },
+    { "name": "construction_plan", "description": "모델 기반 시공 점검계획(KCS·산업안전보건기준 근거)" },
+    { "name": "ask_building_law", "description": "건축 법규 질문(근거 조문 포함)" },
+    { "name": "design_limits", "description": "대지 법규 한도(건폐율·용적률·정북 일조·주차)" },
+    { "name": "list_regions", "description": "조례 지역 키 찾기" },
+    { "name": "server_status", "description": "BuildLex 서버 연결 확인" }
+  ],
+  "user_config": {
+    "server_url": { "type": "string", "title": "BuildLex 서버 주소", "description": "배포된 BuildLex 주소", "default": "https://buildlex-ai-con-reg-lite.vercel.app", "required": true },
+    "bypass_token": { "type": "string", "title": "Vercel 보호 우회 토큰(선택)", "description": "배포에 Vercel 인증이 걸려 있으면 Vercel 프로젝트 설정 → Deployment Protection → Protection Bypass for Automation의 값을 넣으세요.", "sensitive": true, "required": false, "default": "" },
+    "default_region": { "type": "string", "title": "기본 지역(선택)", "description": "예: 서울특별시/강남구", "required": false, "default": "" }
+  },
+  "compatibility": { "platforms": ["win32", "darwin"], "runtimes": { "node": ">=18.0.0" } },
+  "keywords": ["건축법", "BIM", "IFC", "Revit", "법규검토"],
+  "license": "MIT"
+}

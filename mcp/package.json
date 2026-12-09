@@ -1,0 +1,15 @@
+{
+  "name": "buildlex-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BuildLex MCP 서버 — 웹과 같은 건축 법규 검토 엔진을 Claude·Revit MCP에서 도구로",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "esbuild": "0.28.2",
+    "zod": "3.25.76"
+  }
+}
