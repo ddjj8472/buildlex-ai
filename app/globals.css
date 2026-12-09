@@ -498,3 +498,38 @@ button.badge:hover { border-color: var(--accent); color: var(--accent); }
 .composer.rc-composer textarea { min-height: 44px; padding: 10px 12px 4px; }
 .rc-list ol { margin: 6px 0 4px; padding-left: 22px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
 .rc-list .rv-badge { font-size: 11px; margin-right: 4px; }
+
+/* 자동설계 (components/bim/DesignPanel.tsx) */
+.dz h3 { font-size: 14px; margin: 4px 0 6px; }
+.dz-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 18px; }
+@media (max-width: 860px) { .dz-grid { grid-template-columns: 1fr; } }
+.dz-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; font-size: 13px; color: var(--ink-2); }
+.dz-fields label { display: inline-flex; align-items: center; gap: 6px; }
+.dz-fields input, .dz-fields select, .dz-ask input { padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+.dz-fields input[type=number] { width: 5.2em; }
+.dz-ask { display: flex; gap: 6px; }
+.dz-ask input { flex: 1; min-width: 0; }
+.dz-notes { margin: 4px 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-3); }
+.dz-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
+.dz-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.dz-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dz-head strong { margin-right: auto; font-size: 14px; }
+.dz-plan { width: 100%; height: auto; background: var(--surface-2); border-radius: var(--radius-sm); }
+.dz-plan .site { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.dz-plan .road { stroke: var(--ink-2); stroke-width: 4; opacity: .35; }
+.dz-plan .green { fill: #4caf50; opacity: .45; }
+.dz-plan .stall { fill: none; stroke: var(--accent); stroke-width: .8; }
+.dz-plan .f0 { fill: var(--ink-3); opacity: .18; stroke: var(--ink-2); stroke-width: .8; }
+.dz-plan .fu { fill: var(--accent); stroke: var(--accent); stroke-width: .6; }
+.dz-plan .core { fill: var(--ink); opacity: .75; }
+.dz-plan .north { fill: var(--ink-2); }
+.dz-plan text { font-size: 9px; fill: var(--ink-2); }
+.dz-sum { margin: 2px 0; font-size: 13px; font-weight: 600; }
+.dz-metrics { width: 100%; font-size: 12.5px; border-collapse: collapse; }
+.dz-metrics th { text-align: left; color: var(--ink-3); font-weight: 500; padding: 2px 4px 2px 0; white-space: nowrap; }
+.dz-metrics td { padding: 2px 8px 2px 0; font-variant-numeric: tabular-nums; }
+.dz-metrics small { color: var(--ink-3); }
+.dz-by { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.dz-warn { color: var(--warn); margin: 0; }
+.dz-btns { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
+.dz-limits ul { margin: 6px 0; padding-left: 18px; font-size: 12.5px; }

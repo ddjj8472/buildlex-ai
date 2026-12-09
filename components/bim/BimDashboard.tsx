@@ -17,6 +17,7 @@ import type { BimFacts, BimIssue, BimReviewResult, BimRuleResult, EgressField, S
 import type { CheckStatus, FieldKey, FieldValue, ProjectValues } from "@/lib/review/types";
 import { buildBcf, type BcfTopic } from "./bcf";
 import ConstructionTab from "./ConstructionTab";
+import DesignPanel from "./DesignPanel";
 import type { ViewerElement, WorkerModel, WorkerOut } from "./ifc-worker";
 import type { ViewerHandle } from "./Viewer3D";
 
@@ -234,6 +235,10 @@ export default function BimDashboard() {
               </div>
             )}
             {error && <div className="rv-error"><IconAlert size={16} /> {error}</div>}
+          </section>
+          <section className="rv-card">
+            <h2>3. IFC가 없으면 — 자동설계 <small className="bim-optional">대지와 말 한 줄로 법규 안의 매스 대안을 만들고 바로 검토합니다</small></h2>
+            <DesignPanel site={site} region={region} busy={busy} onOpen={f => void load(f)} />
           </section>
           <section className="rv-card bim-how">
             <h2>검토 방식</h2>
