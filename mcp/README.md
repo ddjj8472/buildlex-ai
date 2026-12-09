@@ -1,6 +1,13 @@
 # BuildLex MCP
 
-웹 BuildLex와 같은 검토 엔진을 Claude 데스크톱에서 도구로 쓰는 MCP 서버(데스크톱 확장 `.mcpb`)입니다.
+**사용자의 AI(Claude·ChatGPT·Gemini 구독 등)가 두뇌, BuildLex는 엔진**인 MCP 서버(Claude 데스크톱 확장 `.mcpb`)입니다.
+
+- 기본(권장) 모드에서 BuildLex 서버는 **AI를 한 번도 부르지 않습니다.**
+  - 법규 질문: `search_law`가 웹 답변과 같은 근거 묶음(검색·연결 조문·법령 구조·조문 연혁·입법 취지·해석례·법리 노트)과 작성 방법을 돌려주고, 답은 사용자의 AI가 씁니다.
+  - 모델 검토·법규 한도·시공 점검계획: 원래 규칙 엔진이라 AI가 필요 없습니다.
+- 그래서 MCP로 쓰는 사람에게는 우리 AI 비용이 들지 않고, 사용자가 이미 쓰는 AI 구독으로 돌아갑니다.
+- 서버 AI로 답까지 받고 싶으면 확장 설정에서 `서버 AI 답변 도구`를 켜면 `buildlex_answer`가 생깁니다.
+- 판정은 규칙 엔진, 근거는 BuildLex 검색, 설명은 사용자의 AI입니다. 근거 묶음과 작성 원칙은 웹과 같지만, 결론 문장의 품질은 사용하는 AI에 따라 달라질 수 있습니다(웹 파이프라인의 해석례 정답률 95%는 서버 AI 기준).
 
 ## 왜 MCP인가 (지금과 다른 점)
 
@@ -21,10 +28,17 @@
 |---|---|---|
 | `review_ifc` | IFC 파일 법규 검토 — 규칙별 판정, 법정 기준, 근거 조문, 위반 부재(revit_id·ifc_guid) | `/api/bim/check` |
 | `construction_plan` | 모델 물량으로 시공 점검계획(KCS·산업안전보건기준 근거) | `/api/bim/construction` |
-| `ask_building_law` | 법규 질문 — 근거 조문 원문·링크와 답 | `/api/ask` |
+| `search_law` | 법규 근거 묶음 + 작성 방법(서버 AI 없음) — 답은 사용자 AI가 작성 | `/api/engine/evidence` |
+| `get_article` | 조문 전문·시행일·인용 관계 | `/api/article` |
+| `buildlex_answer` (설정에서 켤 때만) | 서버 AI 파이프라인으로 답까지 | `/api/ask` |
 | `design_limits` | 대지 법규 한도(건폐율·용적률 조례, 정북 일조, 공지, 조경, 주차) | `/api/design/limits` |
 | `list_regions` | 조례 지역 키 찾기 | `/api/regions` |
 | `server_status` | 서버 연결·인증 확인 | `/api/regions` |
+
+## 프롬프트
+
+- `building_law_answer`: search_law로 근거를 받아 작성 방법대로 답하기
+- `revit_review_loop`: Revit MCP로 내보내기 → review_ifc → 위반 부재 표시 → 수정 → 재검토
 
 ## 설치
 

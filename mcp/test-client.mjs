@@ -14,6 +14,9 @@ if (ifc) {
   t0 = Date.now(); show(await c.callTool({ name: "review_ifc", arguments: { path: ifc } }), 200); console.log("cached ms", Date.now() - t0);
   show(await c.callTool({ name: "construction_plan", arguments: { path: ifc, start: "2027-03-02" } }), 700);
 }
+const pl = await c.listPrompts(); console.log("prompts:", pl.prompts.map(x => x.name).join(", "));
+let t1 = Date.now(); show(await c.callTool({ name: "search_law", arguments: { question: "제2종일반주거지역 다세대주택 정북 일조 이격거리는?", region: "서울특별시/마포구" } }), 2500); console.log("search ms", Date.now() - t1);
+show(await c.callTool({ name: "get_article", arguments: { id: "건축법시행령#86" } }), 500);
 show(await c.callTool({ name: "design_limits", arguments: { zone: "제2종일반주거지역", site_area: 330, region: "서울특별시/강남구" } }), 600);
 show(await c.callTool({ name: "list_regions", arguments: { query: "수원" } }), 300);
 await c.close();

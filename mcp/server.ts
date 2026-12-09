@@ -1,7 +1,11 @@
-// BuildLex MCP 서버 — 웹사이트와 같은 검토 엔진을 Claude(와 Revit MCP)에서 도구로 쓴다.
+// BuildLex MCP 서버 — 사용자의 AI(Claude·ChatGPT·Gemini 구독 등)가 두뇌, BuildLex는 엔진.
 //
-// 구조는 웹과 같다: IFC 측정(web-ifc → analyze)은 사용자 컴퓨터에서, 법규 판정·조문·조례·AI는 서버(배포된 BuildLex)에서.
-// 그래서 서버 쪽 규칙·코퍼스·프롬프트를 고치면 MCP도 그대로 따라간다(측정 코드만 이 번들에 들어 있다).
+// 기본(권장) 모드에서는 BuildLex 서버가 AI를 한 번도 부르지 않는다:
+//   - 법규 질문: search_law가 웹 답변과 같은 근거 묶음(검색·연결 조문·법령 구조·조문 연혁·입법 취지·해석례·법리 노트)과
+//     작성 방법을 돌려주고, 답은 사용자의 AI가 쓴다(/api/engine/evidence).
+//   - 모델 검토·법규 한도·시공 점검계획: 원래 규칙 엔진이라 AI가 필요 없다.
+// IFC 측정(web-ifc → analyze)은 사용자 컴퓨터에서, 판정·조문·조례는 서버에서. 서버를 고치면 MCP도 그대로 따라간다.
+// 서버 AI로 답까지 받는 buildlex_answer는 설정(server_ai)에서 켤 때만 나타난다.
 // Revit 쪽 조작(내보내기·선택·수정)은 RevitCortex 같은 Revit MCP가 맡고, 여기서는 위반 부재의
 // Revit ElementId(IFC Tag)와 IFC GUID를 돌려줘서 두 서버가 같은 부재를 가리키게 한다.
 //
@@ -19,7 +23,8 @@ import type { BimFacts, BimReviewResult } from "../lib/bim/types.ts";
 const BASE = (process.env.BUILDLEX_URL || "https://buildlex-ai-con-reg-lite.vercel.app").replace(/\/+$/, "");
 const BYPASS = (process.env.BUILDLEX_BYPASS || "").trim();
 const DEFAULT_REGION = (process.env.BUILDLEX_REGION || "").trim();
-const VERSION = "1.0.0";
+const SERVER_AI = /^(1|true|yes)$/i.test(process.env.BUILDLEX_SERVER_AI || "");
+const VERSION = "1.1.0";
 
 // ───────────────────────────── server calls ─────────────────────────────
 
@@ -98,6 +103,7 @@ const json = (title: string, o: unknown) => text(`${title}\n\n\`\`\`json\n${JSON
 const server = new McpServer({ name: "buildlex", version: VERSION }, {
   instructions: [
     "BuildLex: 한국 건축 법규 검토 엔진(웹사이트와 같은 서버). 판정·근거 조문은 이 도구 결과만 인용하고 지어내지 않는다.",
+    "법규 질문은 search_law로 근거 묶음을 받고, 묶음 맨 앞의 [작성 방법]대로 네가 답을 쓴다(근거 번호 [n] 표기, 묶음에 없는 조문·수치 금지). 원문이 더 필요하면 get_article.",
     "Revit 모델 검토 순서: Revit MCP로 열린 모델을 IFC로 내보내기(RevitCortex: ifc_export_with_configuration) → review_ifc(내보낸 파일 경로) → 결과 elements[].revit_id(숫자 ElementId)로 Revit MCP에서 표시(override_graphics colorR=255, operate_element select/isolate)·수정(set_element_parameters) → 다시 내보내 review_ifc로 재검토(파일이 바뀌면 다시 측정).",
     "위반 부재가 없는 규칙(예: 대지·면적 규칙)은 revit_id가 없다 — 그럴 땐 requirement와 provided로 설명한다.",
     "지역(region)은 '서울특별시/강남구' 형식. 모르면 list_regions로 찾는다. 대지·용도지역 정보가 IFC 속성(BuildLex_KR)에 없으면 zone·site_area로 넘긴다.",
@@ -150,16 +156,55 @@ server.registerTool("construction_plan", {
   return text(r.md);
 });
 
-server.registerTool("ask_building_law", {
-  title: "건축 법규 질문",
-  description: "건축 법령·조례 질문에 근거 조문(원문·링크)과 함께 답한다(웹 질문과 같은 RAG 파이프라인). 30~90초 걸릴 수 있다.",
-  inputSchema: { question: z.string().describe("질문"), region: z.string().optional().describe("조례 지역 키, 예: 서울특별시/강남구") },
+server.registerTool("search_law", {
+  title: "법규 근거 묶음",
+  description: "건축 법령·조례 질문에 대해 웹 BuildLex 답변과 같은 근거 묶음을 돌려준다: 하이브리드 검색(키워드+벡터) 조문 원문, 위임·연결 조문, 법령 구조 분석(준용·적용 제외·용어 정의·부칙), 조문 연혁·입법 취지, 법제처 해석례, 법리 노트, 그리고 답 작성 방법. 서버는 AI를 쓰지 않는다 — 답은 네가 이 묶음으로 쓴다.",
+  inputSchema: {
+    question: z.string().describe("질문(사실관계 포함)"),
+    region: z.string().optional().describe("조례 지역 키, 예: 서울특별시/강남구"),
+    max_chars: z.number().optional().describe("근거 원문 분량 한도(기본 48000자)"),
+  },
+}, async a => {
+  type Pack = { query: string; region: string | null; analysis: { legalTerms: string[]; missing: string[] } | null; evidence: { n: number; id: string; label: string; via: string; effectiveDate: string; upcoming?: string; url: string; text: string; related: { id: string; label: string }[] }[]; interpretations: { title: string; agency: string; date: string; question: string; answer: string; reason?: string; url: string }[]; notes: { title: string; text: string }[]; warnings: string[]; method: string };
+  const p = await post<Pack>("/api/engine/evidence", { query: a.question, region: a.region || DEFAULT_REGION, maxChars: a.max_chars }, 70000);
+  const via: Record<string, string> = { search: "검색", expand: "연결", ordinance: "조례", cited: "질문 인용" };
+  const out = [
+    `# BuildLex 근거 묶음 — ${p.query}`,
+    `지역: ${p.region || "지정 안 됨(조례 제외)"}${p.analysis?.missing.length ? ` · 확인 필요 조건: ${p.analysis.missing.join(", ")}` : ""}`,
+    "", "## 작성 방법", p.method,
+    "", "## 검색 근거",
+    ...p.evidence.flatMap(e => [`[${e.n}] ${e.label} · ${via[e.via] || e.via} · 시행 ${e.effectiveDate}${e.upcoming ? ` · 시행 예정 개정 ${e.upcoming}` : ""} · id=${e.id}`, e.url, e.text, ""]),
+    ...(p.notes.length ? ["## 법령 구조 분석·법리 노트·운영지식", ...p.notes.map(n => `### ${n.title}\n${n.text}`), ""] : []),
+    ...(p.interpretations.length ? ["## 법제처 법령해석례", ...p.interpretations.map((x, i) => `(해석례${i + 1}) ${x.title} — ${x.agency} ${x.date}\n질의: ${x.question}\n회답: ${x.answer}${x.reason ? `\n이유: ${x.reason}` : ""}\n${x.url}`), ""] : []),
+    ...(p.warnings.length ? ["## 주의", ...p.warnings.map(w => `- ${w}`)] : []),
+  ];
+  return text(out.join("\n"));
+});
+
+server.registerTool("get_article", {
+  title: "조문 전문",
+  description: "조문 id(예: 건축법#61, 건축법시행령#86)로 전문·시행일·원문 링크와 이 조문이 인용하는/인용되는 조문 목록을 가져온다.",
+  inputSchema: { id: z.string().describe("조문 id(search_law 결과의 id=…)"), region: z.string().optional() },
+}, async a => {
+  const q = new URLSearchParams({ id: a.id, ...(a.region || DEFAULT_REGION ? { region: a.region || DEFAULT_REGION } : {}) });
+  const res = await fetch(`${BASE}/api/article?${q}`, { headers: headers(false), signal: AbortSignal.timeout(30000) });
+  const d = (await res.json().catch(() => ({}))) as { chunk?: { lawName: string; articleNo: string; heading: string; text: string; effectiveDate: string; sourceUrl: string }; refs?: { id: string; label: string }[]; citedBy?: { id: string; label: string }[]; error?: string };
+  if (!res.ok || !d.chunk) throw new Error(d.error || `조문을 가져오지 못했습니다(${res.status})`);
+  const c = d.chunk;
+  return text([`「${c.lawName}」 ${c.articleNo}${c.heading ? `(${c.heading})` : ""} · 시행 ${c.effectiveDate}`, c.sourceUrl, "", c.text, "",
+    d.refs?.length ? `이 조문이 인용: ${d.refs.map(r => `${r.label}(id=${r.id})`).join(", ")}` : "",
+    d.citedBy?.length ? `이 조문을 인용: ${d.citedBy.slice(0, 12).map(r => `${r.label}(id=${r.id})`).join(", ")}` : ""].filter(Boolean).join("\n"));
+});
+
+if (SERVER_AI) server.registerTool("buildlex_answer", {
+  title: "BuildLex 서버 AI 답변",
+  description: "BuildLex 서버의 AI 파이프라인(질의 분석·재순위·법리 분석·판정)으로 답까지 받는다. 서버 AI 비용이 든다 — 기본은 search_law로 근거를 받아 직접 답하는 것.",
+  inputSchema: { question: z.string(), region: z.string().optional() },
 }, async a => {
   const res = await fetch(`${BASE}/api/ask`, { method: "POST", headers: headers(), body: JSON.stringify({ query: a.question, region: a.region || DEFAULT_REGION }), signal: AbortSignal.timeout(130000) });
-  if (!res.ok || !res.body) throw new Error(`BuildLex 서버 오류(${res.status})${res.status === 401 || res.status === 403 ? " — Vercel 보호 우회 토큰을 확인하세요" : ""}`);
+  if (!res.ok || !res.body) throw new Error(`BuildLex 서버 오류(${res.status})`);
   let answer = "", buf = "";
-  const evidence: { n: number; label: string; url: string }[] = [];
-  const warnings: string[] = [];
+  const evidence: string[] = [];
   const dec = new TextDecoder();
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
     buf += dec.decode(chunk, { stream: true });
@@ -170,13 +215,12 @@ server.registerTool("ask_building_law", {
       try { e = JSON.parse(line); } catch { continue; }
       if (e.type === "delta" && e.text) answer += e.text;
       else if (e.type === "reset") answer = "";
-      else if (e.type === "evidence" && e.evidence) { evidence.length = 0; for (const x of e.evidence.slice(0, 12)) evidence.push({ n: x.n, label: `「${x.lawName}」 ${x.articleNo}${x.heading ? `(${x.heading})` : ""}`, url: x.sourceUrl }); }
-      else if (e.type === "warning" && e.message) warnings.push(e.message);
+      else if (e.type === "evidence" && e.evidence) { evidence.length = 0; for (const x of e.evidence.slice(0, 12)) evidence.push(`[${x.n}] 「${x.lawName}」 ${x.articleNo}${x.heading ? `(${x.heading})` : ""} ${x.sourceUrl}`); }
       else if (e.type === "error") throw new Error(e.message || "답변 중 오류");
       else if (e.type === "done" && e.answer) answer = e.answer;
     }
   }
-  return text(`${answer.trim()}\n\n근거 조문\n${evidence.map(x => `[${x.n}] ${x.label} ${x.url}`).join("\n")}${warnings.length ? `\n\n참고: ${warnings.slice(0, 2).join(" / ")}` : ""}`);
+  return text(`${answer.trim()}\n\n근거 조문\n${evidence.join("\n")}`);
 });
 
 server.registerTool("design_limits", {
@@ -219,5 +263,21 @@ server.registerTool("server_status", {
     return text(`서버: ${BASE}\n연결 실패: ${e instanceof Error ? e.message : String(e)}`);
   }
 });
+
+// 프롬프트 — 사용자 AI가 BuildLex를 엔진으로 쓰는 두 가지 흐름.
+server.registerPrompt("building_law_answer", {
+  title: "건축 법규 질문 (BuildLex 근거로 답하기)",
+  description: "search_law로 근거 묶음을 받아, 묶음의 작성 방법대로 근거 번호를 달아 답한다.",
+  argsSchema: { question: z.string().describe("질문"), region: z.string().optional().describe("지역 키(선택)") },
+}, ({ question, region }) => ({
+  messages: [{ role: "user", content: { type: "text", text: `BuildLex search_law 도구로 아래 질문의 근거 묶음을 받아라${region ? `(region: ${region})` : ""}. 그다음 묶음 맨 앞 [작성 방법]을 그대로 따라 답을 써라. 근거 번호 [n]은 묶음에 있는 것만 쓰고, 원문이 더 필요하면 get_article을 불러라.\n\n질문: ${question}` } }],
+}));
+server.registerPrompt("revit_review_loop", {
+  title: "Revit 모델 법규 검토 루프",
+  description: "Revit MCP로 내보내기 → review_ifc → 위반 부재 표시 → 수정 → 재검토.",
+  argsSchema: { folder: z.string().optional().describe("IFC를 내보낼 폴더(기본: 문서 폴더)"), region: z.string().optional() },
+}, ({ folder, region }) => ({
+  messages: [{ role: "user", content: { type: "text", text: `1) Revit MCP(RevitCortex)의 ifc_export_with_configuration으로 열린 모델을 ${folder || "내 문서 폴더"}에 IFC로 내보내라.\n2) BuildLex review_ifc로 그 파일을 검토하라${region ? `(region: ${region})` : ""}.\n3) 부적합 항목마다 법정 기준·현황·근거 조문을 짧게 정리하고, elements[].revit_id를 override_graphics(빨강)와 operate_element(select)로 Revit에 표시하라.\n4) 고칠 방법을 제안하고, 내가 승인하면 set_element_parameters로 고친 뒤 다시 내보내 review_ifc로 재검토하라.` } }],
+}));
 
 server.connect(new StdioServerTransport()).catch(e => { console.error("buildlex-mcp:", e); process.exit(1); });
