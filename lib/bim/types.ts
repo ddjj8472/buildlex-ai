@@ -174,6 +174,19 @@ export type FallLevelFact = {
   edges: number[];
   openings: OpeningFact[];
 };
+/** One concrete pour (floor level, or 기초) with volumes from the element meshes (lib/bim/construction-facts.ts). */
+export type PourFact = {
+  key: string;
+  storeyId?: number;
+  storey: string;
+  z: number;
+  /** ㎥ by member */
+  slab: number; wall: number; column: number; beam: number; footing: number; total: number;
+  /** Median slab thickness (m). */
+  slabThickness?: number;
+  /** Clear height under the slab for shores (m); absent for the lowest level. */
+  shoreHeight?: number;
+};
 export type ConstructionFacts = {
   cell: number;
   levels: FallLevelFact[];
@@ -181,6 +194,8 @@ export type ConstructionFacts = {
   dig: number;
   digSource: "foundation" | "slab" | "none";
   digRef?: ElemRef;
+  /** Concrete pours (absent in facts from older clients). */
+  pours?: PourFact[];
 };
 
 export type BimFacts = {

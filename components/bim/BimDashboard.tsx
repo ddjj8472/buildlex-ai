@@ -139,13 +139,15 @@ export default function BimDashboard() {
     return m;
   }, [result]);
 
-  // 질문 탭의 맥락: 규칙별 판정·위반 위치와 시공 점검에서 걸린 항목.
+  // 질문 탭의 맥락: 규칙별 판정·위반 위치와 시공 점검계획(요약·걸린 항목).
   const chat = useMemo(() => {
     if (!result) return null;
     const cs = csMd.split("\n").filter(l => /^\|[^|]*\|[^|]*\|\s*(부적합|확인 필요)/.test(l)).slice(0, 8).map(l => {
       const c = l.split("|").map(x => x.trim());
       return `시공 점검 [${c[3]}] ${c[2]} — 기준: ${c[4]} — 현황: ${c[5]}`;
     });
+    // 시공 점검계획 요약(조건·모델 물량)도 넘겨 "시험 몇 번?" 같은 질문에 답하게 한다.
+    cs.unshift(...csMd.split("\n").filter(l => /^- (조건|모델 물량):/.test(l)).map(l => `시공 점검계획 ${l.slice(2)}`));
     const fails = result.rules.filter(r => r.status === "FAIL").length, unclear = result.rules.filter(r => r.status === "UNCLEAR").length;
     return {
       context: reviewContext("BIM 모델", result.rules, cs),
