@@ -18,6 +18,7 @@ import ConstructionPanel from "./ConstructionPanel";
 import type { GuardOverlay } from "./Viewer3D";
 import type { ViewerElement, WorkerModel, WorkerOut } from "./ifc-worker";
 import type { ViewerHandle } from "./Viewer3D";
+import { getIfc } from "@/components/gen/store";
 
 const Viewer3D = dynamic(() => import("./Viewer3D"), { ssr: false, loading: () => <div className="bim-canvas bim-loading">3D 뷰어 준비 중…</div> });
 
@@ -79,6 +80,20 @@ export default function BimDashboard() {
   const viewer = useRef<ViewerHandle>(null);
 
   useEffect(() => () => worker.current?.terminate(), []);
+
+  // /generate에서 넘어온 생성 설계안(IndexedDB) — ?gen=키
+  useEffect(() => {
+    const key = new URLSearchParams(window.location.search).get("gen");
+    if (!key) return;
+    let url = "";
+    void getIfc(key).then(rec => {
+      if (!rec) { setError("생성한 설계안을 찾지 못했습니다. 생성형 설계 화면에서 다시 열어 주세요."); return; }
+      url = URL.createObjectURL(new Blob([rec.ifc], { type: "application/x-step" }));
+      void load({ url, name: rec.name });
+    }).catch(e => setError(e instanceof Error ? e.message : String(e)));
+    return () => { if (url) setTimeout(() => URL.revokeObjectURL(url), 5000); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const check = useCallback(async (f: BimFacts, v: ProjectValues, reg: string) => {
     setChecking(true); setError("");
@@ -182,6 +197,7 @@ export default function BimDashboard() {
         <Link href="/" className="ghost rv-back"><IconBack size={16} /> 법령 질의</Link>
         <div className="rv-brand"><span className="brand-mark"><IconLogo size={17} /></span><div><div className="brand-name">BIM 법규검토</div><div className="brand-sub">IFC 3D 뷰어 · 요소 단위 국내 법규 자동 검토</div></div></div>
         <nav className="bim-nav">
+          <Link href="/generate" className="ghost">생성형 설계</Link>
           <Link href="/review" className="ghost">도면(PDF) 검토</Link>
           <a className="ghost" href="https://github.com/ddjj8472/buildlex-ai/blob/main/docs/bim-review.md" target="_blank" rel="noreferrer">Revit 설정 가이드</a>
         </nav>
