@@ -1,4 +1,5 @@
 import { runPipeline } from "@/lib/pipeline";
+import { REVIEW_CONTEXT_MAX } from "@/lib/review/chat-context";
 import type { EvalMode, SiteFacts, StreamEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -6,7 +7,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
-type Body = { query?: unknown; region?: unknown; facts?: unknown; history?: unknown; evalMode?: unknown; holdout?: unknown; noDoctrine?: unknown; asOf?: unknown; holdoutNos?: unknown };
+type Body = { query?: unknown; region?: unknown; facts?: unknown; history?: unknown; evalMode?: unknown; holdout?: unknown; noDoctrine?: unknown; asOf?: unknown; holdoutNos?: unknown; review?: unknown };
 
 export async function POST(request: Request) {
   let body: Body;
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
   const noDoctrine = body.noDoctrine === true;
   const asOf = typeof body.asOf === "string" ? body.asOf.slice(0, 20) : undefined;
   const holdoutNos = Array.isArray(body.holdoutNos) ? (body.holdoutNos as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 5).map(x => x.slice(0, 20)) : [];
+  const review = typeof body.review === "string" && body.review.trim() ? body.review.slice(0, REVIEW_CONTEXT_MAX + 100) : undefined;
   const evalMode = (["none", "check", "auto"].includes(body.evalMode as string) ? body.evalMode : "none") as EvalMode;
 
   const encoder = new TextEncoder();
@@ -29,7 +31,7 @@ export async function POST(request: Request) {
     async start(controller) {
       const emit = (e: StreamEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
       try {
-        await runPipeline({ query, region, facts, history, evalMode, holdout, holdoutNos, noDoctrine, asOf, signal: request.signal }, emit);
+        await runPipeline({ query, region, facts, history, evalMode, holdout, holdoutNos, noDoctrine, asOf, review, signal: request.signal }, emit);
       } catch (e) {
         emit({ type: "error", message: e instanceof Error ? e.message : "처리 중 오류가 발생했습니다." });
       } finally {

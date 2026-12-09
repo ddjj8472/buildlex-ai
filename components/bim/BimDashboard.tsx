@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconAlert, IconBack, IconLogo } from "@/components/Icons";
 import Markdown from "@/components/Markdown";
+import ReviewChat from "@/components/ReviewChat";
+import { reviewContext, valuesToFacts } from "@/lib/review/chat-context";
 import RegionPicker from "@/components/RegionPicker";
 import ValuesForm from "@/components/review/ValuesForm";
 import SitePanel from "@/components/land/SitePanel";
@@ -54,7 +56,8 @@ export default function BimDashboard() {
   const [values, setValues] = useState<ProjectValues>({});
   const [dirty, setDirty] = useState(false);
   const [region, setRegion] = useState("");
-  const [tab, setTab] = useState<"rules" | "construction" | "site" | "values" | "report" | "model">("rules");
+  const [tab, setTab] = useState<"rules" | "construction" | "chat" | "site" | "values" | "report" | "model">("rules");
+  const [chatOn, setChatOn] = useState(false);
   const [csOn, setCsOn] = useState(false);
   const [csMd, setCsMd] = useState("");
   const [site, setSite] = useState<SiteInfo | null>(null);
@@ -134,6 +137,27 @@ export default function BimDashboard() {
     for (const r of result?.rules || []) for (const i of r.issues) for (const ref of i.refs) m.set(ref.id, [...(m.get(ref.id) || []), i]);
     return m;
   }, [result]);
+
+  // 질문 탭의 맥락: 규칙별 판정·위반 위치와 시공 점검에서 걸린 항목.
+  const chat = useMemo(() => {
+    if (!result) return null;
+    const cs = csMd.split("\n").filter(l => /^\|[^|]*\|[^|]*\|\s*(부적합|확인 필요)/.test(l)).slice(0, 8).map(l => {
+      const c = l.split("|").map(x => x.trim());
+      return `시공 점검 [${c[3]}] ${c[2]} — 기준: ${c[4]} — 현황: ${c[5]}`;
+    });
+    const fails = result.rules.filter(r => r.status === "FAIL").length, unclear = result.rules.filter(r => r.status === "UNCLEAR").length;
+    return {
+      context: reviewContext("BIM 모델", result.rules, cs),
+      facts: valuesToFacts(values, result.region?.label),
+      region: region || result.region?.key || "",
+      key: result.generated_at,
+      suggestions: [
+        fails ? "1번 부적합을 해소하려면 설계를 어떻게 바꿔야 하나요?" : "",
+        unclear ? "확인 필요 항목은 모델에 무엇을 더 넣어야 판정되나요?" : "",
+        "이 건물에 추가로 검토해야 할 법규가 있나요?",
+      ].filter(Boolean),
+    };
+  }, [result, values, region, csMd]);
 
   function focusIssue(r: BimRuleResult, i: BimIssue) {
     setSel({ ids: i.refs.map(x => x.id), at: i.at, key: i.id });
@@ -270,8 +294,8 @@ export default function BimDashboard() {
               </div>
             )}
             <div className="tabs rv-tabs" role="tablist">
-              {([["rules", "검토 결과"], ["construction", "시공 점검"], ["site", "대지"], ["values", "건축개요"], ["report", "보완요구서"], ["model", "모델 정보"]] as const).map(([k, l]) => (
-                <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab${tab === k ? " on" : ""}`} onClick={() => { setTab(k); if (k === "construction") setCsOn(true); }}>{l}</button>
+              {([["rules", "검토 결과"], ["construction", "시공 점검"], ["chat", "질문"], ["site", "대지"], ["values", "건축개요"], ["report", "보완요구서"], ["model", "모델 정보"]] as const).map(([k, l]) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab${tab === k ? " on" : ""}`} onClick={() => { setTab(k); if (k === "construction") setCsOn(true); if (k === "chat") setChatOn(true); }}>{l}</button>
               ))}
             </div>
             {checking && <div className="rv-help"><span className="caret" /> 법령 기준으로 검토하는 중…</div>}
@@ -373,6 +397,12 @@ export default function BimDashboard() {
                 </div>
                 <p className="rv-help">BCF 파일은 Revit(BIMcollab Zoom·Revizto·BCF Manager 플러그인), Solibri, Navisworks에서 열면 문제 요소가 선택된 시점으로 이동합니다.</p>
                 <Markdown text={(csMd ? `${result.md}\n\n${csMd}` : result.md).replace(/^\|.*$/gm, "").replace(/`/g, "")} max={0} onCite={() => {}} />
+              </div>
+            )}
+
+            {result && chatOn && chat && (
+              <div hidden={tab !== "chat"}>
+                <ReviewChat context={chat.context} facts={chat.facts} region={chat.region} resetKey={chat.key} suggestions={chat.suggestions} placeholder="예: 2층 계단 보행거리 위반을 고치려면?" />
               </div>
             )}
 

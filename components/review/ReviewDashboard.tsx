@@ -2,12 +2,14 @@
 // Plan-review orchestrator. The browser runs the phases in order, keeps every
 // artifact, and only ever sends each phase what it needs (page images go to Phase 2 only).
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { IconAlert, IconBack, IconLogo } from "@/components/Icons";
 import RegionPicker from "@/components/RegionPicker";
+import ReviewChat from "@/components/ReviewChat";
+import { reviewContext, valuesToFacts } from "@/lib/review/chat-context";
 import type { ComplianceFile, DraftCorrectionsFile, FieldKey, FieldValue, PageInput, ProjectValues, ReviewArtifacts, ReviewScope, ReviewSummary, SheetFindingsFile, SheetManifest } from "@/lib/review/types";
 import { sheetFromText } from "@/lib/review/utils/read-text";
-import { detectReviewPhases, mergeValues, plannedGroups } from "@/lib/review/utils/session";
+import { detectReviewPhases, finalItems, mergeValues, plannedGroups } from "@/lib/review/utils/session";
 import { openPdf, pageImage, pageText, titleBlock, type PdfDoc } from "./pdf-client";
 import ProgressPhases from "./ProgressPhases";
 import ResultsViewer from "./ResultsViewer";
@@ -140,6 +142,27 @@ export default function ReviewDashboard() {
   const editValue = (k: FieldKey, fv: FieldValue | undefined) => setValues(cur => { const next = { ...cur }; if (fv) next[k] = fv; else delete next[k]; return next; });
   const done = phase >= 5;
 
+  // 검토 결과 채팅의 맥락: 항목별 판정(국가 + 조례)과 판독값.
+  const chat = useMemo(() => {
+    const st = artifacts["state_compliance.json"], ct = artifacts["city_compliance.json"], mf = artifacts["sheet-manifest.json"];
+    if (!st || !ct || !mf) return null;
+    const items = finalItems(st, ct);
+    const p = mf.project;
+    const extra = [p.name || p.address ? `프로젝트: ${[p.name, p.address].filter(Boolean).join(" · ")}` : ""].filter(Boolean);
+    const fails = items.filter(i => i.status === "FAIL").length, unclear = items.filter(i => i.status === "UNCLEAR").length;
+    return {
+      context: reviewContext("2D 도면", items, extra),
+      facts: valuesToFacts(values, p.regionLabel),
+      region: region || p.region || "",
+      key: artifacts["draft_corrections.json"]?.generated_at || fileName,
+      suggestions: [
+        fails ? "1번 부적합을 해소하려면 설계를 어떻게 바꿔야 하나요?" : "",
+        unclear ? "확인 필요 항목은 무엇을 더 확인해야 하나요?" : "",
+        "이 건물에 추가로 검토해야 할 법규가 있나요?",
+      ].filter(Boolean),
+    };
+  }, [artifacts, values, region, fileName]);
+
   return (
     <div className="rv-shell">
       <header className="rv-top">
@@ -202,6 +225,13 @@ export default function ReviewDashboard() {
             <div className="rv-actions">
               <button type="button" className="ghost" disabled={busy} onClick={() => { setAwaitingValues(true); }}>판독값 고쳐서 다시 검증</button>
             </div>
+          </section>
+        )}
+
+        {done && chat && (
+          <section className="rv-card">
+            <h2>4. 검토 결과 질문</h2>
+            <ReviewChat context={chat.context} facts={chat.facts} region={chat.region} resetKey={chat.key} suggestions={chat.suggestions} placeholder="예: 2번 확인 필요 항목은 어떤 서류로 확인하나요?" />
           </section>
         )}
       </main>

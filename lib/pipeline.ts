@@ -106,6 +106,8 @@ export type AskInput = {
   holdoutNos?: string[];
   /** Evaluation only: every model call goes to the larger models (no lite fallback; a failure stays a failure). */
   strongOnly?: boolean;
+  /** 도면·BIM 검토 화면의 채팅: 화면에 떠 있는 검토 결과 (lib/review/chat-context.ts). */
+  review?: string;
   signal?: AbortSignal;
 };
 
@@ -192,7 +194,7 @@ async function analyze(input: AskInput): Promise<QueryAnalysis> {
   const national = loadNational();
   const names = [...new Set(national.corpus.laws.map(l => l.lawName))];
   try {
-    const raw = await generateJSON<Partial<QueryAnalysis>>(analysisPrompt(input.query, input.history || [], input.facts || {}, names), { timeoutMs: 12000, signal: input.signal, allowLite: true });
+    const raw = await generateJSON<Partial<QueryAnalysis>>(analysisPrompt(input.query, input.history || [], input.facts || {}, names, input.review), { timeoutMs: 12000, signal: input.signal, allowLite: true });
     const validLaws = (raw.laws || []).filter(n => typeof n === "string" && national.laws.has(lawKeyOf(n)));
     const cleanFacts = Object.fromEntries(Object.entries(raw.facts || {}).filter(([, v]) => typeof v === "string" && v.trim())) as SiteFacts;
     return {
@@ -290,6 +292,8 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
     emit({ type: "done", answer: "", llm: hasLLM() });
     return;
   }
+  // 검토 화면 채팅: "3번 어떻게 고쳐?"처럼 화면의 항목을 가리키는 질문은 분석이 풀어 쓴 단독 질문으로 검색·분석한다.
+  if (input.review && analysis.source === "llm" && analysis.standalone.trim().length > 3) input = { ...input, query: analysis.standalone.slice(0, 1500) };
 
   const warnings: string[] = [];
   let interpretations: Interpretation[] = [];
@@ -418,7 +422,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
       emit({ type: "delta", text: answer });
     } else {
       const contested = isContested(reasoning, { query: input.query, structure: structure() });
-      const prompt = answerPrompt({ query: input.query, analysis, region: effRegion?.label || "", evidence, interpretations, notes, warnings, history: input.history || [], missingLaws: absent, doctrine, reasoning: reasoning ? formatAnalysis(reasoning) : undefined, structure: structure(), contested });
+      const prompt = answerPrompt({ query: input.query, analysis, region: effRegion?.label || "", evidence, interpretations, notes, warnings, history: input.history || [], missingLaws: absent, doctrine, reasoning: reasoning ? formatAnalysis(reasoning) : undefined, structure: structure(), contested, review: input.review });
       // Retry transient overload (429/503) with backoff, then fall back to other models,
       // and finally to an extractive answer so the retrieved evidence is never lost.
       // When a larger model has ruled on a contested issue, it also writes the answer, so the verdict is not
