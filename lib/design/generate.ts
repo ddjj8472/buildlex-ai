@@ -5,7 +5,7 @@
 //   2. 정북 일조(시행령 제86조①): 층 윗면 높이 H에서 정북 방향 대지경계선까지 near(H≤10m) 또는 ratio×H.
 //      볼록 대지에서 "정북으로 d 이상 떨어진 점"은 북향 변마다 반평면 n·(p−a) ≤ −n_y·d 의 교집합이다.
 //   3. 건폐율·용적률·다세대 정의(층수 4개 층·660㎡)·주차·조경 한도 안에서 층을 쌓는다.
-//   4. 대안 3개: 용적률 최대(계단식), 정형(같은 사각형 반복), 일조·조경 여유형.
+//   4. 대안 3개: 계단식(층마다 사선에 맞춰 최대), 정형(같은 사각형 반복), 일조·조경 여유형.
 import { add, area, ccw, clipBox, clipConvex, clipHalfPlane, contains, dot, exposedEdges, extent, type Frame, inset, insetEdges, largestRect, len, mul, outward, perp, rectIn, round, sub, toWorld, unit } from "./geom2d.ts";
 import type { Core, DesignBrief, DesignLimits, DesignSite, DesignVariant, Floor, Space, Strategy, Vec2 } from "./types.ts";
 
@@ -22,7 +22,7 @@ const MIN_LIVE = 0.8; // 층 바닥판 최소 = 코어 + 목표 공급면적의 
 const MIN_UNIT = 0.55; // 한쪽 날개에 세대를 둘 최소 면적(목표 공급면적 대비)
 const EFF = 0.8; // 전용률(공급면적 대비 전용면적) — 다세대 개략값(내부 가정)
 
-export type Tweak = { northMargin?: number; allMargin?: number; bcrScale?: number; farScale?: number; floorsCap?: number; capReason?: string };
+export type Tweak = { northMargin?: number; allMargin?: number; bcrScale?: number; farScale?: number; floorsCap?: number; capReason?: string; because?: string[] };
 
 const north: Vec2 = [0, 1];
 
@@ -113,7 +113,7 @@ function caps(site: DesignSite, l: DesignLimits, b: DesignBrief, t: Tweak) {
 
 /** Floor plates for a strategy. plates[0] = 1층 바닥판(=건축면적), 위층은 아래층 안에 들어간다. */
 function plan(site: DesignSite, l: DesignLimits, b: DesignBrief, f: Frame, strategy: Strategy, t: Tweak): Plan {
-  const limitedBy = new Set<string>();
+  const limitedBy = new Set<string>(t.because || []);
   const extra = (strategy === "relaxed" ? 0.5 : 0) + (t.allMargin ?? 0);
   const nm = (strategy === "relaxed" ? 1.0 : 0) + (t.northMargin ?? 0) + 0.05;
   const g0 = groundArea(site, l, extra);
@@ -306,13 +306,14 @@ export function parkingRequired(l: DesignLimits, units: { exclusive: number }[],
   return housing + retail;
 }
 
-const STRATEGY_LABEL: Record<Strategy, string> = { max: "A. 용적률 최대(계단식)", box: "B. 정형 매스", relaxed: "C. 일조·조경 여유형" };
+const STRATEGY_LABEL: Record<Strategy, string> = { max: "A. 계단식(사선 맞춤)", box: "B. 정형 매스", relaxed: "C. 일조·조경 여유형" };
 
-/** One variant. Floors are dropped from the top while parking or landscape do not fit. */
-export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrief, strategy: Strategy, t: Tweak = {}): DesignVariant | { error: string; limitedBy: string[] } {
-  const f = siteFrame(ccw(site.polygon));
-  let tweak = { ...t };
-  for (let attempt = 0; attempt < 8; attempt++) {
+type Built = { error: string; limitedBy: string[] } | { ok: true; variant: DesignVariant } | { ok: false; next: Tweak[]; partial?: DesignVariant };
+const because = (t: Tweak, r: string): string[] => [...new Set([...(t.because || []), r])];
+
+/** One build for a tweak: feasible, or the stricter tweaks worth trying next. */
+function buildOnce(site: DesignSite, l: DesignLimits, b: DesignBrief, f: Frame, strategy: Strategy, tweak: Tweak): Built {
+  {
     const { plates, limitedBy } = plan(site, l, b, f, strategy, tweak);
     if (!plates.length) return { error: [...limitedBy][0] || "배치할 수 없습니다.", limitedBy: [...limitedBy] };
     // 1층이 필로티가 아니면 가장 긴 도로 변을 따라 주차 띠(깊이 5m + 0.5m)를 비우고 위층은 그 위로 둔다(부분 필로티).
@@ -329,8 +330,7 @@ export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrie
     const core = coreRegion.length ? placeCore(coreRegion, f, coreDepth(b)) : null;
     if (!core) {
       if (plates.length === 1) return { error: "코어(계단실)가 들어갈 자리가 없습니다.", limitedBy: [...limitedBy] };
-      tweak = { ...tweak, floorsCap: plates.length - 1, capReason: "코어 자리" };
-      continue;
+      return { ok: false, next: [{ ...tweak, floorsCap: plates.length - 1, capReason: "코어 자리" }] };
     }
     const floors: Floor[] = plates.map((plate, k) => {
       const use: Floor["use"] = k === 0 ? b.ground : "주택";
@@ -347,9 +347,12 @@ export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrie
     const retailArea = floors.filter(fl => fl.use === "근린생활시설").reduce((a, fl) => a + fl.spaces.filter(s => s.use === "거실").reduce((x, s) => x + area(s.outline), 0), 0);
     const required = parkingRequired(l, units, retailArea);
     const stalls = placeStalls(site, core, groundOutline, b.ground === "필로티주차", Math.max(required, 0));
+    const next: Tweak[] = [];
     if (stalls.length < required) {
       limitedBy.add("주차대수");
-      if (floors.length > 1) { tweak = { ...tweak, floorsCap: floors.length - 1, capReason: "주차대수" }; continue; }
+      // Two ways to need fewer stalls: one floor less, or smaller plates on every floor. The search keeps the bigger result.
+      if (floors.length > 1) next.push({ ...tweak, floorsCap: floors.length - 1, capReason: "주차대수", because: because(tweak, "주차대수") });
+      if ((tweak.bcrScale ?? 1) > 0.5) next.push({ ...tweak, bcrScale: (tweak.bcrScale ?? 1) * 0.88, because: because(tweak, "주차대수") });
     }
     const gfa = floors.reduce((a, fl, k) => a + (k === 0 && fl.use === "필로티주차" ? CORE.width * core.depth : area(fl.outline)), 0);
     const landscapeNeed = site.area >= l.landscape.minSite ? (l.landscape.percent / 100) * site.area : 0;
@@ -357,7 +360,7 @@ export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrie
     const landscapeArea = landscape.reduce((a, r) => a + area(r), 0);
     if (landscapeArea + 1e-6 < landscapeNeed) {
       limitedBy.add("조경 면적");
-      if ((tweak.bcrScale ?? 1) > 0.6) { tweak = { ...tweak, bcrScale: (tweak.bcrScale ?? 1) * 0.9 }; continue; }
+      if ((tweak.bcrScale ?? 1) > 0.5) next.push({ ...tweak, bcrScale: (tweak.bcrScale ?? 1) * 0.9, because: because(tweak, "조경 면적") });
     }
     const footprint = area(plates[0]);
     const farArea = gfa;
@@ -375,13 +378,33 @@ export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrie
       parkingRequired: required, parkingProvided: stalls.length, landscapeRequired: round(landscapeNeed, 1), landscapeProvided: round(landscapeArea, 1), type,
     };
     const by = [...limitedBy];
-    return {
+    const variant: DesignVariant = {
       id: strategy, strategy, label: STRATEGY_LABEL[strategy],
       summary: `지상 ${floors.length}층${b.ground === "필로티주차" && b.use === "다세대주택" ? "(1층 필로티 주차)" : b.ground === "근린생활시설" && b.use === "다세대주택" ? "(1층 근린생활시설)" : ""} · ${unitSpaces.length ? `${unitSpaces.length}세대 · ` : ""}연면적 ${round(gfa, 0)}㎡ · 용적률 ${metrics.far}% · 건폐율 ${metrics.bcr}%`,
       floors, core, stalls, landscape, roofZ, metrics, limitedBy: by, warnings,
     };
+    return next.length ? { ok: false, next, partial: variant } : { ok: true, variant };
   }
-  return { error: "주차·조경을 맞추며 줄여도 배치되지 않습니다.", limitedBy: [] };
+}
+
+/** One variant: search over stricter tweaks (fewer floors / smaller plates) and keep the feasible one with the most floor area. */
+export function generateVariant(site: DesignSite, l: DesignLimits, b: DesignBrief, strategy: Strategy, t: Tweak = {}): DesignVariant | { error: string; limitedBy: string[] } {
+  const f = siteFrame(ccw(site.polygon));
+  const queue: Tweak[] = [{ ...t }];
+  const seen = new Set<string>();
+  let best: DesignVariant | null = null, partial: DesignVariant | null = null, err: { error: string; limitedBy: string[] } | null = null;
+  for (let evals = 0; queue.length && evals < 40;) {
+    const tw = queue.shift()!;
+    const key = JSON.stringify({ ...tw, because: undefined, capReason: undefined, bcrScale: tw.bcrScale ? Math.round(tw.bcrScale * 1000) : undefined });
+    if (seen.has(key)) continue;
+    seen.add(key); evals++;
+    const r = buildOnce(site, l, b, f, strategy, tw);
+    if ("error" in r) { err ??= r; continue; }
+    if (r.ok) { if (!best || r.variant.metrics.gfa > best.metrics.gfa + 0.5) best = r.variant; continue; }
+    if (r.partial && (!partial || r.partial.metrics.gfa > partial.metrics.gfa)) partial = r.partial;
+    queue.push(...r.next);
+  }
+  return best || partial || err || { error: "주차·조경을 맞추며 줄여도 배치되지 않습니다.", limitedBy: [] };
 }
 
 export function generateAll(site: DesignSite, l: DesignLimits, b: DesignBrief, tweaks: Partial<Record<Strategy, Tweak>> = {}) {

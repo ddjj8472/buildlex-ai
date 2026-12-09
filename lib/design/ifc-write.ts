@@ -161,24 +161,49 @@ export function designToIfc(site: DesignSite, brief: DesignBrief, v: DesignVaria
     const slabOutline = k === 0 ? fl.plate : v.floors[k - 1].plate;
     el(k, "IFCSLAB", k === 0 ? "기초 슬래브" : "바닥", [s.extrude(slabOutline, -SLAB, SLAB, k === 0 ? [] : [stairOpening])], ",.FLOOR.");
 
-    // Exterior walls with windows (필로티: none).
+    // Exterior walls (필로티: none); windows per room so each 거실 gets ≥ 1/10 of its floor area in glazing
+    // (건축법 시행령 제51조 — the 채광 rule the review applies), placed on the room's own stretch of facade.
     if (fl.use !== "필로티주차") {
       const o = ccw(fl.outline);
+      const walls: { id: number; a: Vec2; b: Vec2; L: number }[] = [];
       for (let i = 0; i < o.length; i++) {
         const a = o[i], b = o[(i + 1) % o.length];
         const Lw = len(sub(b, a));
         if (Lw < 0.3) continue;
         const wall = el(k, "IFCWALL", "외벽", [box(seg(a, b, WALL, WALL / 2), 0, h - SLAB)], ",.STANDARD.");
         pset(wall, "Pset_WallCommon", [["IsExternal", bool(true)], ["LoadBearing", bool(true)]]);
-        // Skip the stretch in front of the core; windows every 3 m elsewhere.
-        const mid = (t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        const n = Math.floor((Lw - 0.6) / 3.0);
-        for (let j = 0; j < n; j++) {
-          const c = 0.3 + (Lw - 0.6) * ((j + 0.5) / n);
-          const q = mid(c / Lw);
-          if (cu(q) > -0.6 && cu(q) < core.width + 0.6 && cv(q) > -0.6 && cv(q) < core.depth + 0.6) continue;
-          const isMain = false;
-          if (!isMain) fill(k, wall, a, b, c - 1.2, c + 1.2, fl.use === "근린생활시설" ? 0.3 : 0.7, fl.use === "근린생활시설" ? 2.7 : 2.3, "window", "창");
+        walls.push({ id: wall, a, b, L: Lw });
+      }
+      const retail = fl.use === "근린생활시설";
+      for (const sp of fl.spaces.filter(x => x.use === "거실")) {
+        const need = area(sp.outline) * 0.1 * 1.2;
+        const runs: { w: (typeof walls)[number]; s0: number; s1: number }[] = [];
+        for (const w of walls) {
+          const d = unit(sub(w.b, w.a)), n = perp(d);
+          let s0 = -1;
+          for (let t = 0.25; t <= w.L - 0.25 + 1e-9; t += 0.25) {
+            const q: Vec2 = [w.a[0] + d[0] * t + n[0] * 0.4, w.a[1] + d[1] * t + n[1] * 0.4];
+            const nearCore = cu(q) > -0.6 && cu(q) < core.width + 0.6 && cv(q) > -0.6 && cv(q) < core.depth + 0.6;
+            const inRoom = pointIn(sp.outline, q) && !nearCore;
+            if (inRoom && s0 < 0) s0 = t;
+            if ((!inRoom || t + 0.25 > w.L - 0.25 + 1e-9) && s0 >= 0) { const s1 = inRoom ? t : t - 0.25; if (s1 - s0 > 1.2) runs.push({ w, s0: s0 + 0.3, s1: s1 - 0.3 }); s0 = -1; }
+          }
+        }
+        runs.sort((x, y) => (y.s1 - y.s0) - (x.s1 - x.s0));
+        const total = runs.reduce((acc, r) => acc + (r.s1 - r.s0), 0);
+        const [z0, z1] = retail ? [0.3, 2.7] : total * 1.6 >= need ? [0.7, 2.3] : [0.2, 2.3];
+        let got = 0;
+        for (const r of runs) {
+          if (got >= need) break;
+          const L = r.s1 - r.s0;
+          const n = Math.max(1, Math.ceil(L / 2.8));
+          const ww = Math.min(2.4, (L - (n - 1) * 0.4) / n);
+          if (ww < 0.6) continue;
+          for (let j = 0; j < n && got < need; j++) {
+            const c = r.s0 + (L / n) * (j + 0.5);
+            fill(k, r.w.id, r.w.a, r.w.b, c - ww / 2, c + ww / 2, z0, z1, "window", "창");
+            got += ww * (z1 - z0);
+          }
         }
       }
     }

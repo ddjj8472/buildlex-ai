@@ -66,6 +66,7 @@ const CASES: { name: string; site: DesignSite; brief: DesignBrief }[] = [
   { name: "18×20 남측 도로, 서울 강남구, 1층 필로티", site: rectSite(18, 20, { side: "남", width: 6 }, { zone: "제2종일반주거지역", region: "서울특별시/강남구", regionLabel: "서울특별시 강남구" }), brief: brief({ unitArea: 59 }) },
   { name: "15×22 북측 도로, 용인시", site: rectSite(15, 22, { side: "북", width: 8 }, { zone: "제2종일반주거지역", region: "경기도/용인시", regionLabel: "경기도 용인시" }), brief: brief() },
   { name: "부정형 두 면 도로, 1층 근생", site: { zone: "제2종일반주거지역", region: "서울특별시/강남구", polygon: [[0, 0], [24, 2], [22, 21], [3, 19]], area: 407.5, roads: [{ edge: 0, width: 6 }, { edge: 1, width: 4 }] }, brief: brief({ ground: "근린생활시설", unitArea: 59 }) },
+  { name: "18×20 지역 미지정, 5층 요청, 투룸 45㎡(작은 세대 → 채광창·주차가 빡빡함)", site: rectSite(18, 20, { side: "남", width: 6 }, { zone: "제2종일반주거지역" }), brief: brief({ floors: 5, unitArea: 45 }) },
   { name: "준주거 근생 6층", site: rectSite(20, 25, { side: "동", width: 10 }, { zone: "준주거지역", region: "서울특별시/강남구" }), brief: brief({ use: "근린생활시설", ground: "근린생활시설", storeyHeight: 3.6, floors: 6 }) },
 ];
 // Rules the generator is responsible for: these must PASS (or be not applicable), never FAIL/UNCLEAR.
@@ -87,7 +88,9 @@ for (const c of CASES) {
       assert.equal(facts.parking.length, result.stalls.length);
       if (result.floors.length > 1) assert.equal(facts.stairs.length, result.floors.length - 1);
       const r = await reviewBim({ facts, region: c.site.region });
-      const bad = r.rules.filter(x => OWNED.includes(x.check_id) && (x.status === "FAIL" || x.status === "UNCLEAR"));
+      // 지역이 없으면 조경 비율(조례 위임)은 정할 수 없어 3B는 '확인 필요'가 맞다.
+      const owned = c.site.region ? OWNED : OWNED.filter(x => x !== "3B");
+      const bad = r.rules.filter(x => owned.includes(x.check_id) && (x.status === "FAIL" || x.status === "UNCLEAR"));
       assert.deepEqual(bad.map(x => `${x.check_id} ${x.status} ${x.issues[0]?.title || ""}`), [], `${strategy}`);
       assert.equal(r.rules.filter(x => x.status === "FAIL").length, 0, `${strategy} FAIL`);
       // 생성기가 계산한 면적과 리더가 다시 잰 면적이 맞는다(±3%).
