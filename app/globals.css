@@ -496,3 +496,5 @@ button.badge:hover { border-color: var(--accent); color: var(--accent); }
 .rc-cite-text { white-space: pre-wrap; margin: 4px 0; color: var(--ink-2); }
 .composer.rc-composer { max-width: none; margin: 6px 0 0; box-shadow: none; }
 .composer.rc-composer textarea { min-height: 44px; padding: 10px 12px 4px; }
+.rc-list ol { margin: 6px 0 4px; padding-left: 22px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
+.rc-list .rv-badge { font-size: 11px; margin-right: 4px; }

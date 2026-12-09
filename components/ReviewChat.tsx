@@ -21,6 +21,9 @@ export default function ReviewChat(props: { context: string; facts: SiteFacts; r
   useEffect(() => { abortRef.current?.abort(); setTurns([]); }, [resetKey]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // 질문에서 번호로 가리킬 수 있는 항목(맥락의 번호와 같다). 화면 목록과 순서가 다를 수 있어 여기 보여 준다.
+  const numbered = context.split("\n").filter(l => /^\d+\. \[(부적합|확인 필요)\]/.test(l)).map(l => l.split(" — ")[0]);
+
   const patch = (id: number, f: (t: Turn) => Turn) => setTurns(ts => ts.map(t => (t.id === id ? f(t) : t)));
 
   async function send(raw: string) {
@@ -72,6 +75,12 @@ export default function ReviewChat(props: { context: string; facts: SiteFacts; r
 
   return (
     <div className="rc">
+      {numbered.length > 0 && (
+        <details className="rv-cites rc-list" open={turns.length === 0}>
+          <summary>번호로 가리킬 수 있는 항목 {numbered.length}건</summary>
+          <ol>{numbered.map(l => { const m = l.match(/^(\d+)\. \[(.+?)\] (.*)$/); return m ? <li key={m[1]} value={Number(m[1])}><span className={`rv-badge ${m[2] === "부적합" ? "err" : "warn"}`}>{m[2]}</span> {m[3]}</li> : null; })}</ol>
+        </details>
+      )}
       {turns.length === 0 && (
         <div className="rc-empty">
           <p className="rv-help">이 검토 결과를 맥락으로 질문합니다. 항목 번호(예: &quot;1번&quot;)나 &quot;이 부적합&quot;처럼 가리켜도 됩니다.</p>
