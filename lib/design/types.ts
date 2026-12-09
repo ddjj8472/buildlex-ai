@@ -28,9 +28,14 @@ export type DesignSite = {
   northNotResidential?: boolean;
 };
 
-export type DesignUse = "다세대주택" | "근린생활시설";
+export type DesignUse = "다세대주택" | "오피스텔" | "근린생활시설";
 export type GroundUse = "필로티주차" | "근린생활시설" | "주택";
 export type Strategy = "max" | "box" | "relaxed";
+/** 매스 형태: 계단식(사선 따라감) · 정형 · L자 · ㄷ자 · 모서리 깎기 · 탑상형. */
+export type Form = "step" | "box" | "L" | "U" | "chamfer" | "tower";
+export const FORM_LABEL: Record<Form, string> = { step: "계단식", box: "정형", L: "L자형", U: "ㄷ자형", chamfer: "모서리 깎기", tower: "탑상형" };
+export type UnitType = { area: number; share: number };
+export type ParkingMode = "지상" | "지하" | "기계식";
 
 export type DesignBrief = {
   use: DesignUse;
@@ -38,8 +43,19 @@ export type DesignBrief = {
   ground: GroundUse;
   /** 원하는 지상 층수(필로티 포함). 없으면 법규가 허용하는 만큼. */
   floors?: number;
-  /** 세대 전용면적(㎡). */
+  /** 세대 전용면적(㎡) — 대표값. unitTypes가 있으면 그 가중평균. */
   unitArea: number;
+  /** 세대(호실) 타입 구성: 전용면적과 비율. */
+  unitTypes?: UnitType[];
+  /** 1층 위로 더 둘 근린생활시설 층 수(2층부터). */
+  retailUpper?: number;
+  /** 만들 형태(없으면 용도에 맞는 전부). */
+  forms?: Form[];
+  /** 승강기: auto = 6층 이상이거나 오피스텔 4층 이상. */
+  elevator?: "auto" | "on" | "off";
+  /** 주차 방식과 기계식 대수. */
+  parking?: ParkingMode;
+  mechanical?: number;
   /** 원하는 세대수(없으면 면적으로 결정). */
   units?: number;
   /** 층고(m). */
@@ -78,7 +94,7 @@ export type DesignLimits = {
   notes: string[];
 };
 
-export type Space = { name: string; use: "거실" | "계단실" | "홀" | "승강기"; outline: Vec2[]; unit?: string };
+export type Space = { name: string; use: "거실" | "계단실" | "홀" | "승강기" | "복도" | "주차"; outline: Vec2[]; unit?: string; type?: string; exclusive?: number };
 
 export type Floor = {
   /** 1 = 지상 1층. */
@@ -90,7 +106,7 @@ export type Floor = {
   outline: Vec2[];
   /** 이 층 위 슬래브의 외곽(위층이 들어갈 판). 1층에서 주차 필로티가 있으면 outline보다 넓다. */
   plate: Vec2[];
-  use: GroundUse | "주택";
+  use: GroundUse | "주택" | "오피스텔" | "지하주차";
   spaces: Space[];
   /** 지붕이 되는 아래층 부분(테라스)의 난간 선분. */
   terraceEdges: [Vec2, Vec2][];
@@ -104,11 +120,17 @@ export type Core = {
   v: Vec2;
   width: number;
   depth: number;
+  /** 승강로(계단실 동쪽, 북측) 폭. 0이면 없음. */
+  lift: number;
 };
+
+export type UnitInfo = { name: string; floor: number; type: string; exclusive: number; supply: number };
+export type FloorRow = { level: number; use: string; area: number; exclusive: number; units: number };
 
 export type DesignVariant = {
   id: string;
   strategy: Strategy;
+  form: Form;
   label: string;
   summary: string;
   floors: Floor[];
@@ -116,6 +138,10 @@ export type DesignVariant = {
   stalls: Vec2[][];
   landscape: Vec2[][];
   roofZ: number;
+  units: UnitInfo[];
+  table: FloorRow[];
+  /** 지하 주차층(있으면). */
+  basement?: { outline: Vec2[]; stalls: Vec2[][]; ramp: Vec2[]; depth: number };
   metrics: {
     footprint: number;
     bcr: number;
@@ -129,6 +155,10 @@ export type DesignVariant = {
     exclusiveTotal: number;
     parkingRequired: number;
     parkingProvided: number;
+    parkingMechanical: number;
+    parkingBasement: number;
+    retailArea: number;
+    elevator: boolean;
     landscapeRequired: number;
     landscapeProvided: number;
     type: string;
