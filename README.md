@@ -102,6 +102,10 @@ Revit에서 내보낸 **IFC 모델**을 브라우저에서 3D로 보고, 국내 
 - 코드: `lib/bim/*`(읽기·측정·법령 파싱·룰), `components/bim/*`(워커·뷰어·화면·BCF), API `app/api/bim/check`
 - 샘플: `public/bim/sample-a-compliant.ifc`(근생, 적합), `sample-b-violations.ifc`(공동주택, 위반 14건) — `python3 scripts/make-test-ifc.py`
 
+## 생성형 설계 (/generate) — IFC 없이 말로
+
+IFC가 없어도 "강남구 2종일반주거 대지 330㎡에 5층 다세대 8세대, 1층 필로티"처럼 **문장만으로** 설계안을 만듭니다. 건폐율·용적률·정북 일조·조경·주차·주택 정의는 조문에서 파싱한 한도 안에서 매스를 결정합니다(정북 사선 → 계단식 셋백 자동). 만든 IFC는 위 BIM 엔진으로 다시 재서 판정하고, 부적합이면 설계 변수를 고쳐 재검토합니다. 기본 3안에 더해 Gemini 키가 있으면 AI가 창의 개념을 제안합니다. 3D 뷰어로 바로 열거나 IFC로 내려받아 Revit에서 이어 설계할 수 있습니다. 자세한 내용: [docs/generative-design.md](docs/generative-design.md). 코드: `lib/gen/*`, `components/gen/*`, API `app/api/gen`.
+
 ## 실행
 
 ```bash
