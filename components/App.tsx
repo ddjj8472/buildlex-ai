@@ -284,6 +284,7 @@ export default function App() {
         <button type="button" className="new-chat" onClick={newChat}><IconPlus size={16} /> 새 질문</button>
         <a className="side-link" href="/review"><IconSliders size={15} /> 도면 법규검토</a>
         <a className="side-link" href="/bim"><IconCube size={15} /> BIM 법규검토 (3D)</a>
+        <a className="side-link" href="/generate"><IconCube size={15} /> 생성형 설계 (말로 설계)</a>
         <div className="side-label">최근 대화</div>
         <div className="conv-list">
           {convs.length === 0 && <div className="empty-note" style={{ textAlign: "left", padding: "4px 10px" }}>대화 기록은 이 브라우저에만 저장됩니다.</div>}
