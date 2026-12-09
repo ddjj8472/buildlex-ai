@@ -15,7 +15,8 @@
     "eval:rag": "tsx scripts/eval-rag.ts",
     "test": "tsx --test tests/*.test.ts",
     "postinstall": "node scripts/vendor-web-ifc.mjs",
-    "ifc-samples": "python3 scripts/make-test-ifc.py"
+    "ifc-samples": "python3 scripts/make-test-ifc.py",
+    "eval:tokens": "npm i --no-save @lenml/tokenizer-gemma3 && tsx scripts/eval-tokens.ts"
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.2.0",
