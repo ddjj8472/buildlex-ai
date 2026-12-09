@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconAlert, IconBack, IconLogo } from "@/components/Icons";
 import Markdown from "@/components/Markdown";
+import ReviewChat from "@/components/ReviewChat";
+import { reviewContext, valuesToFacts } from "@/lib/review/chat-context";
 import RegionPicker from "@/components/RegionPicker";
 import ValuesForm from "@/components/review/ValuesForm";
 import SitePanel from "@/components/land/SitePanel";
@@ -14,8 +16,8 @@ import type { SiteInfo } from "@/lib/land/types";
 import type { BimFacts, BimIssue, BimReviewResult, BimRuleResult, EgressField, SpaceUse, Vec3 } from "@/lib/bim/types";
 import type { CheckStatus, FieldKey, FieldValue, ProjectValues } from "@/lib/review/types";
 import { buildBcf, type BcfTopic } from "./bcf";
-import ConstructionPanel from "./ConstructionPanel";
-import type { GuardOverlay } from "./Viewer3D";
+import ConstructionTab from "./ConstructionTab";
+import DesignPanel from "./DesignPanel";
 import type { ViewerElement, WorkerModel, WorkerOut } from "./ifc-worker";
 import type { ViewerHandle } from "./Viewer3D";
 
@@ -26,7 +28,7 @@ const SAMPLES = [
   { file: "/bim/demo-2-fixed.ifc", label: "데모 2 · 다세대 수정안(Revit)" },
   { file: "/bim/sample-a-compliant.ifc", label: "샘플 A · 근린생활시설(적합)" },
   { file: "/bim/sample-b-violations.ifc", label: "샘플 B · 공동주택(위반 포함)" },
-  { file: "/bim/demo-3-highrise.ifc", label: "데모 3 · 고층 아파트(시공 단계)" },
+  { file: "/bim/demo-3-highrise.ifc", label: "데모 3 · 고층 아파트" },
 ];
 const STATUS: Record<CheckStatus, { ko: string; cls: string }> = {
   FAIL: { ko: "부적합", cls: "err" }, UNCLEAR: { ko: "확인 필요", cls: "warn" }, PASS: { ko: "적합", cls: "ok" }, NOT_APPLICABLE: { ko: "해당 없음", cls: "na" },
@@ -55,9 +57,10 @@ export default function BimDashboard() {
   const [values, setValues] = useState<ProjectValues>({});
   const [dirty, setDirty] = useState(false);
   const [region, setRegion] = useState("");
-  const [tab, setTab] = useState<"rules" | "construction" | "site" | "values" | "report" | "model">("rules");
+  const [tab, setTab] = useState<"rules" | "construction" | "chat" | "site" | "values" | "report" | "model">("rules");
+  const [chatOn, setChatOn] = useState(false);
+  const [csOn, setCsOn] = useState(false);
   const [csMd, setCsMd] = useState("");
-  const [guards, setGuards] = useState<GuardOverlay | null>(null);
   const [site, setSite] = useState<SiteInfo | null>(null);
   const [siteDirty, setSiteDirty] = useState(false);
   const siteRef = useRef<SiteInfo | null>(null);
@@ -95,7 +98,7 @@ export default function BimDashboard() {
   }, []);
 
   async function load(source: File | { url: string; name: string }) {
-    setBusy(true); setError(""); setResult(null); setModel(null); setFacts(null); setFields([]); setSel(null); setPicked(null); setStorey(null); setHeatOn(false); setEnvOn(false);
+    setBusy(true); setError(""); setResult(null); setModel(null); setFacts(null); setFields([]); setSel(null); setPicked(null); setStorey(null); setHeatOn(false); setEnvOn(false); setCsMd("");
     const name = source instanceof File ? source.name : source.name;
     setFileName(name);
     try {
@@ -135,6 +138,29 @@ export default function BimDashboard() {
     for (const r of result?.rules || []) for (const i of r.issues) for (const ref of i.refs) m.set(ref.id, [...(m.get(ref.id) || []), i]);
     return m;
   }, [result]);
+
+  // 질문 탭의 맥락: 규칙별 판정·위반 위치와 시공 점검계획(요약·걸린 항목).
+  const chat = useMemo(() => {
+    if (!result) return null;
+    const cs = csMd.split("\n").filter(l => /^\|[^|]*\|[^|]*\|\s*(부적합|확인 필요)/.test(l)).slice(0, 8).map(l => {
+      const c = l.split("|").map(x => x.trim());
+      return `시공 점검 [${c[3]}] ${c[2]} — 기준: ${c[4]} — 현황: ${c[5]}`;
+    });
+    // 시공 점검계획 요약(조건·모델 물량)도 넘겨 "시험 몇 번?" 같은 질문에 답하게 한다.
+    cs.unshift(...csMd.split("\n").filter(l => /^- (조건|모델 물량):/.test(l)).map(l => `시공 점검계획 ${l.slice(2)}`));
+    const fails = result.rules.filter(r => r.status === "FAIL").length, unclear = result.rules.filter(r => r.status === "UNCLEAR").length;
+    return {
+      context: reviewContext("BIM 모델", result.rules, cs),
+      facts: valuesToFacts(values, result.region?.label),
+      region: region || result.region?.key || "",
+      key: result.generated_at,
+      suggestions: [
+        fails ? "1번 부적합을 해소하려면 설계를 어떻게 바꿔야 하나요?" : "",
+        unclear ? "확인 필요 항목은 모델에 무엇을 더 넣어야 판정되나요?" : "",
+        "이 건물에 추가로 검토해야 할 법규가 있나요?",
+      ].filter(Boolean),
+    };
+  }, [result, values, region, csMd]);
 
   function focusIssue(r: BimRuleResult, i: BimIssue) {
     setSel({ ids: i.refs.map(x => x.id), at: i.at, key: i.id });
@@ -212,6 +238,10 @@ export default function BimDashboard() {
             )}
             {error && <div className="rv-error"><IconAlert size={16} /> {error}</div>}
           </section>
+          <section className="rv-card">
+            <h2>3. IFC가 없으면 — 자동설계 <small className="bim-optional">대지와 말 한 줄로 법규 안의 매스 대안을 만들고 바로 검토합니다</small></h2>
+            <DesignPanel site={site} region={region} busy={busy} onOpen={f => void load(f)} />
+          </section>
           <section className="rv-card bim-how">
             <h2>검토 방식</h2>
             <ol className="bim-steps">
@@ -242,7 +272,7 @@ export default function BimDashboard() {
               {sel && <button type="button" className="ghost" onClick={() => setSel(null)}>강조 해제</button>}
             </div>
             <div className="bim-stage">
-              <Viewer3D ref={viewer} model={model} spaceUse={spaceUse} storey={storey} highlight={sel} xray={xray} showSpaces={showSpaces} section={section} heat={heat} heatLimit={heatLimit} envelope={envelope} guards={tab === "construction" ? guards : null} onPick={setPicked} />
+              <Viewer3D ref={viewer} model={model} spaceUse={spaceUse} storey={storey} highlight={sel} xray={xray} showSpaces={showSpaces} section={section} heat={heat} heatLimit={heatLimit} envelope={envelope} onPick={setPicked} />
               {heat && <div className="bim-legend"><span className="g" />0m<span className="y" />{Math.round(heatLimit * 0.6)}m<span className="r" />{heatLimit}m 초과<span className="p" />경로 없음</div>}
               {picked && (
                 <div className="bim-pick">
@@ -271,8 +301,8 @@ export default function BimDashboard() {
               </div>
             )}
             <div className="tabs rv-tabs" role="tablist">
-              {([["rules", "검토 결과"], ["construction", "시공 단계"], ["site", "대지"], ["values", "건축개요"], ["report", "보완요구서"], ["model", "모델 정보"]] as const).map(([k, l]) => (
-                <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab${tab === k ? " on" : ""}`} onClick={() => setTab(k)}>{l}</button>
+              {([["rules", "검토 결과"], ["construction", "시공 점검"], ["chat", "질문"], ["site", "대지"], ["values", "건축개요"], ["report", "보완요구서"], ["model", "모델 정보"]] as const).map(([k, l]) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab${tab === k ? " on" : ""}`} onClick={() => { setTab(k); if (k === "construction") setCsOn(true); if (k === "chat") setChatOn(true); }}>{l}</button>
               ))}
             </div>
             {checking && <div className="rv-help"><span className="caret" /> 법령 기준으로 검토하는 중…</div>}
@@ -335,9 +365,9 @@ export default function BimDashboard() {
               </div>
             )}
 
-            {facts && (
+            {facts && csOn && (
               <div hidden={tab !== "construction"}>
-                <ConstructionPanel facts={facts} values={values} selKey={sel?.key} onResult={r => setCsMd(r.md)} onGuards={setGuards} onStorey={id => { setStorey(id); setSel(null); }} onFocus={i => {
+                <ConstructionTab facts={facts} values={values} selKey={sel?.key} onResult={setCsMd} onFocus={i => {
                   setSel({ ids: i.refs.map(x => x.id), at: i.at, key: i.id });
                   const sid = i.storey ? storeyByName.get(i.storey) : undefined;
                   setStorey(sid ?? null);
@@ -374,6 +404,12 @@ export default function BimDashboard() {
                 </div>
                 <p className="rv-help">BCF 파일은 Revit(BIMcollab Zoom·Revizto·BCF Manager 플러그인), Solibri, Navisworks에서 열면 문제 요소가 선택된 시점으로 이동합니다.</p>
                 <Markdown text={(csMd ? `${result.md}\n\n${csMd}` : result.md).replace(/^\|.*$/gm, "").replace(/`/g, "")} max={0} onCite={() => {}} />
+              </div>
+            )}
+
+            {result && chatOn && chat && (
+              <div hidden={tab !== "chat"}>
+                <ReviewChat context={chat.context} facts={chat.facts} region={chat.region} resetKey={chat.key} suggestions={chat.suggestions} placeholder="예: 2층 계단 보행거리 위반을 고치려면?" />
               </div>
             )}
 

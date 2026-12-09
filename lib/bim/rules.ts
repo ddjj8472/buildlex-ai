@@ -167,6 +167,64 @@ function ruleNorth(c: Ctx): BimRuleResult {
   return finish(b, issues, n.frontier.length);
 }
 
+/** 공동주택 채광 일조(건축법 제61조②, 시행령 제86조③1·⑥): 창이 있는 벽면에서 직각 방향 인접 대지경계선까지 거리 × 2(준주거·근린상업 4) ≥ 그 부분 높이. */
+function ruleLightSetback(c: Ctx): BimRuleResult {
+  const b: RuleBase = { check_id: "B-LIGHT", title: "공동주택 채광 일조(창 방향 이격)", section: "높이·일조", requirement: "", code_confidence: "HIGH" };
+  const art = chunk("건축법시행령#86")!;
+  const lines = art.text.split("\n").map(x => x.trim());
+  const l3 = lines.find(x => /^③/.test(x) && /다세대주택은 제1호를 적용하지 않는다/.test(x)) || "";
+  const l31 = lines.find(x => /^1\.\s*건축물\(기숙사는 제외한다\)의 각 부분의 높이는/.test(x)) || "";
+  const l6 = lines.find(x => /^⑥/.test(x)) || "";
+  b.citations = [cite(art, l31), cite(art, l3), ...(l6 ? [cite(art, l6)] : []), ...cites(["건축법#61"])];
+  const use = str(c.v, "주용도");
+  if (!c.use.apartment || /기숙사/.test(use)) return notApplicable({ ...b, requirement: "공동주택(기숙사 제외)에만 적용" }, `${c.use.label}은 제86조③ 채광 일조 대상(공동주택)이 아닙니다.`);
+  const zone = str(c.v, "용도지역");
+  const k = /근린상업|준주거/.test(zone) ? 4 : 2;
+  const multi = /다세대/.test(use);
+  const gap = 1;
+  b.requirement = `채광창이 있는 벽면에서 직각 방향 인접 대지경계선까지 수평거리의 ${k}배 ≥ 그 부분 높이${multi ? ` (다세대주택: 그 거리가 ${gap}m 이상이면 적용 제외)` : ""}`;
+  b.params = { factor: k, minGap: gap };
+  const dl = c.f.daylight;
+  const notes = [
+    `창마다 벽면 바깥 방향으로 대지경계선까지 거리를 재고, 그 창이 있는 부분의 높이(지표면부터 그 부분 윗면)와 비교했습니다.${zone ? "" : " 용도지역을 몰라 2배로 보았습니다."}`,
+    dl?.roadsKnown ? "도로에 면한 창은 도로 중심선을 인접 대지경계선으로 보았습니다(제86조⑥, 공동주택)." : "모델에 도로 쪽 변 정보(BuildLex_KR.도로접변)가 없어, 기준을 넘는 창은 '확인 필요'로 두었습니다 — 도로에 면한 창이면 도로 중심선까지 거리로 다시 판정합니다(제86조⑥).",
+    "같은 대지 안 두 동 이상(제86조③2)과 조례의 다세대 이격거리(1m 초과)는 검토하지 않았습니다.",
+  ];
+  if (!dl || !dl.windows.length) return finish({ ...b, notes: [...notes, dl?.reason || "거실 창을 찾지 못했습니다."] }, [], 0);
+  const issues: BimIssue[] = [];
+  let checked = 0, exempt = 0, worst = Infinity;
+  for (const w of dl.windows.filter(x => x.habitable && x.d !== null)) {
+    const D = w.d! + (w.road ? w.road / 2 : 0);
+    if (multi && w.d! + 0.05 >= gap) { exempt++; continue; }
+    checked++;
+    worst = Math.min(worst, k * D - w.h);
+    if (w.h <= k * D + 0.05) continue;
+    const sure = dl.roadsKnown;
+    if (issues.length < 12) issues.push(issue(b.check_id, issues.length + 1, sure ? "FAIL" : "UNCLEAR", "major", `${w.storey || ""} ${w.ref.name}: 창 방향 이격 부족`.trim(), `높이 ${m(w.h)}인 부분의 창이 ${w.road ? `도로 중심선(도로 ${m(w.road)})` : "인접 대지경계선"}까지 ${m(D)} — ${k}배 ${m(k * D)} < 높이. 필요 거리 ${m(w.h / k)} 이상.`, [w.ref], { at: w.at, storey: w.storey, measured: m(D), required: `${m(w.h / k)} 이상` }));
+  }
+  if (!checked && exempt) return notApplicable({ ...b, notes }, `다세대주택: 거실 창 ${exempt}개 모두 인접 대지경계선까지 ${gap}m 이상이라 제86조③1을 적용하지 않습니다(제86조③ 단서).`);
+  b.notes = [...notes, ...(exempt ? [`다세대주택 단서로 제외한 창 ${exempt}개(경계까지 ${gap}m 이상).`] : [])];
+  if (checked) b.provided = { value: r2(worst), unit: "m", text: `가장 빠듯한 창: 여유 ${m(worst)}` };
+  return finish(b, issues, checked);
+}
+
+/** 인접 대지 동지 일조시간 — 민법상 일조방해 수인한도(판례) 참고 분석. 건축법 판정이 아니므로 FAIL 대신 '확인 필요'. */
+function ruleSolsticeSun(c: Ctx): BimRuleResult {
+  const b: RuleBase = { check_id: "B-SUN", title: "인접 대지 동지 일조시간(판례 기준·참고)", section: "높이·일조", requirement: "동지 진태양시 09~15시 중 연속 2시간 이상 또는 08~16시 중 통틀어 4시간 이상 일조", code_confidence: "MEDIUM" };
+  b.citations = [{ id: "prec-2003da64602", label: "대법원 2004. 9. 13. 선고 2003다64602 판결(일조방해 수인한도)", quote: "동지일 기준 09~15시 중 연속 2시간 이상 또는 08~16시 중 통틀어 4시간 이상 일조가 확보되면 일응 수인한도 내", verified: false, sourceUrl: "https://www.law.go.kr/판례/(2003다64602)" }];
+  b.tier = 2;
+  const sun = c.f.daylight?.sun;
+  const notes = ["건축법이 아니라 민법상 일조방해 판례 기준입니다. 공법 기준을 지켜도 수인한도를 넘으면 손해배상 대상이 될 수 있어 참고로 계산합니다.", "인접 대지(도로가 아닌 경계) 2m 바깥, 높이 1.5m(이웃 1층 창)를 2m 간격으로 찍고, 위도 37.5°·동지·진태양시 10분 간격으로 이 건물이 해를 가리는지 광선 추적했습니다. 실제 판단은 피해 건물의 창 위치·기존 건물 그림자까지 봐야 합니다."];
+  if (!sun || !sun.points.length) return finish({ ...b, status: "NOT_APPLICABLE", notes: [...notes, c.f.daylight?.reason || "인접 대지 측정점이 없습니다."] }, [], 0);
+  const bad = sun.points.filter(p => p.continuous + 1e-6 < 2 && p.total + 1e-6 < 4);
+  const w = sun.points[0];
+  const hh = (x: number) => `${Math.floor(x)}시간${Math.round((x % 1) * 60) ? ` ${Math.round((x % 1) * 60)}분` : ""}`;
+  const clock = (t?: number) => (t === undefined ? "-" : `${String(Math.floor(t)).padStart(2, "0")}:${String(Math.round((t % 1) * 60)).padStart(2, "0")}`);
+  b.provided = { value: w.continuous, unit: "시간", text: `가장 불리한 지점: 연속 ${hh(w.continuous)} · 합계 ${hh(w.total)}` };
+  const issues = bad.slice(0, 6).map((p, i) => issue(b.check_id, i + 1, "UNCLEAR", "minor", "인접 대지 일조 부족 가능(판례 기준)", `동지 연속 일조 ${hh(p.continuous)}(09~15시) · 합계 ${hh(p.total)}(08~16시) — 판례 기준(연속 2시간 또는 합계 4시간) 미달. 그늘 ${clock(p.shadedFrom)}~${clock(p.shadedTo)}.`, [], { at: p.at, measured: `연속 ${hh(p.continuous)} / 합계 ${hh(p.total)}`, required: "연속 2시간 또는 합계 4시간" }));
+  return finish({ ...b, notes: [...notes, `측정점 ${sun.sampled}개 중 기준 미달 ${bad.length}개.`] }, issues, sun.sampled);
+}
+
 function ruleEgressDistance(c: Ctx): BimRuleResult {
   const art = chunk("건축법시행령#34")!;
   const lim = L.egressLimits(art.text);
@@ -597,7 +655,7 @@ export async function reviewBim(input: { facts: BimFacts; values?: ProjectValues
   });
 
   applyPlan(valueRules, input.site?.plan, merged);
-  const bimRules = [ruleNorth, ruleEgressDistance, ruleTwoStairs, ruleStairWidth, ruleStairStep, ruleLanding, ruleGuardSides, ruleCorridor, ruleCeiling, ruleWindows, ruleGuards, ruleDoors, ruleParking].map(fn => fn(c));
+  const bimRules = [ruleNorth, ruleLightSetback, ruleSolsticeSun, ruleEgressDistance, ruleTwoStairs, ruleStairWidth, ruleStairStep, ruleLanding, ruleGuardSides, ruleCorridor, ruleCeiling, ruleWindows, ruleGuards, ruleDoors, ruleParking].map(fn => fn(c));
   const zoning = await landRules({ site: input.site, values: merged, region, fireResistive: c.fire.value, live: input.live, planDensityElsewhere: true });
   const order = ["입지·용도", "대지·밀도", "높이·일조", "피난·계단", "복도·실", "채광·환기", "난간·출입구", "주차·조경"];
   const rules = [...zoning, ...valueRules, ...bimRules].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section));

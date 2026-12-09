@@ -174,6 +174,19 @@ export type FallLevelFact = {
   edges: number[];
   openings: OpeningFact[];
 };
+/** One concrete pour (floor level, or 기초) with volumes from the element meshes (lib/bim/construction-facts.ts). */
+export type PourFact = {
+  key: string;
+  storeyId?: number;
+  storey: string;
+  z: number;
+  /** ㎥ by member */
+  slab: number; wall: number; column: number; beam: number; footing: number; total: number;
+  /** Median slab thickness (m). */
+  slabThickness?: number;
+  /** Clear height under the slab for shores (m); absent for the lowest level. */
+  shoreHeight?: number;
+};
 export type ConstructionFacts = {
   cell: number;
   levels: FallLevelFact[];
@@ -181,6 +194,8 @@ export type ConstructionFacts = {
   dig: number;
   digSource: "foundation" | "slab" | "none";
   digRef?: ElemRef;
+  /** Concrete pours (absent in facts from older clients). */
+  pours?: PourFact[];
 };
 
 export type BimFacts = {
@@ -215,6 +230,7 @@ export type BimFacts = {
   parking: ParkingFact[];
   egress: EgressFact[];
   north: NorthFact;
+  daylight: DaylightFact;
   quality: { level: "info" | "warn"; text: string }[];
   /** Construction-stage geometry (absent in facts from older clients). */
   construction?: ConstructionFacts;
@@ -269,4 +285,23 @@ export type BimReviewResult = {
   summary: { total: number; by_status: Record<CheckStatus, number>; issues: number; critical: number; by_confidence: Record<Confidence, number> };
   md: string;
   generated_at: string;
+};
+
+/** 채광 일조(시행령 제86조③1)용 창 정보 + 인접 대지 동지 일조시간(판례 기준, 참고). */
+export type DaylightWindow = {
+  ref: ElemRef; at: Vec3; normal: Vec2; storey?: string; habitable: boolean;
+  /** 창이 있는 부분의 높이(지표면부터 그 부분 건물 윗면까지, m). */
+  h: number;
+  /** 창 벽면에서 직각 방향으로 대지경계선까지(m) — 경계를 못 만나면 null. */
+  d: number | null;
+  edge: number | null;
+  /** 그 경계가 도로면 도로 너비(BuildLex_KR.도로접변), 모르면 undefined. */
+  road?: number;
+};
+export type DaylightFact = {
+  windows: DaylightWindow[];
+  /** 대지경계 변 가운데 도로가 어디인지 모델이 알려 줬는지. */
+  roadsKnown: boolean;
+  sun?: { lat: number; points: { at: Vec3; continuous: number; total: number; shadedFrom?: number; shadedTo?: number }[]; sampled: number };
+  reason?: string;
 };

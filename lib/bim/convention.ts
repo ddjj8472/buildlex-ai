@@ -23,6 +23,7 @@ export const KR_PROPS: KrProp[] = [
   { name: "대지면적", aliases: ["SiteArea"], type: "Area", on: ["IfcSite"], desc: "대지면적(㎡). 없으면 대지경계선(IfcSite FootPrint)으로 계산", required: true },
   { name: "전면도로폭", aliases: ["RoadWidth"], type: "Length", on: ["IfcSite"], desc: "대지가 접한 도로의 너비" },
   { name: "접도길이", aliases: ["RoadFrontage"], type: "Length", on: ["IfcSite"], desc: "대지가 도로에 접한 길이" },
+  { name: "도로접변", aliases: ["RoadEdges"], type: "Text", on: ["IfcSite"], desc: "대지경계(FootPrint) 변 번호:도로 너비, 예: 0:6,1:4 — 채광 일조(시행령 제86조③·⑥)에서 도로 쪽 창은 도로 중심선까지 잼" },
   { name: "지구단위계획", aliases: ["DistrictUnitPlan"], type: "Boolean", on: ["IfcSite"], desc: "지구단위계획구역·택지지구 여부" },
   { name: "주용도", aliases: ["MainUse"], type: "Text", on: ["IfcBuilding"], desc: "건축법 시행령 별표 1 용도, 예: 공동주택(아파트), 제2종 근린생활시설", required: true },
   { name: "세대수", aliases: ["Households"], type: "Integer", on: ["IfcBuilding"], desc: "공동주택 세대수" },

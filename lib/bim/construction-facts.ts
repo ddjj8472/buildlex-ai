@@ -8,7 +8,7 @@
 // both are open fall hazards until walls, stairs, doors or parapets close them, which is why the
 // final design's walls are deliberately not treated as protection.
 import { Grid, minAreaRect, perimeter, rasterTriangles, type Mesh } from "./geometry.ts";
-import type { ConstructionFacts, ElemRef, FallLevelFact, OpeningFact, ParsedElement, SpaceFact, StoreyFact, Vec2 } from "./types.ts";
+import type { ConstructionFacts, ElemRef, FallLevelFact, OpeningFact, ParsedElement, PourFact, SpaceFact, StoreyFact, Vec2 } from "./types.ts";
 
 const meshOf = (e: ParsedElement): Mesh | null => (e.positions && e.indices && e.indices.length ? { positions: e.positions, indices: e.indices } : null);
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -58,7 +58,8 @@ export function constructionFacts(p: ConstructionInputs): ConstructionFacts {
     digRef = p.ref(deepest);
   }
 
-  if (!slabs.length) return { cell: 0, levels: [], dig, digSource, digRef };
+  const pours = pourFacts(p, slabs);
+  if (!slabs.length) return { cell: 0, levels: [], dig, digSource, digRef, pours };
 
   // One plan grid for every level (fine enough for 0.2 m openings, bounded size).
   const lo: Vec2 = [Infinity, Infinity], hi: Vec2 = [-Infinity, -Infinity];
@@ -161,7 +162,90 @@ export function constructionFacts(p: ConstructionInputs): ConstructionFacts {
       edgeLength: r2(edgeLength), edges, openings: openings.sort((a, b) => b.area - a.area).slice(0, 40),
     });
   });
-  return { cell: r2(cell * 1000) / 1000, levels, dig, digSource, digRef };
+  return { cell: r2(cell * 1000) / 1000, levels, dig, digSource, digRef, pours };
+}
+
+const NOT_CONCRETE = /partition|stud|칸막이|경량|석고|조적|벽돌|블록|block|brick|masonry|ALC|건식|유리|glass|curtain|커튼|목재|wood|마감|finish|단열|insulation/i;
+
+/** Closed-mesh volume (divergence theorem, coordinates taken relative to the element's corner). */
+export function meshVolume(e: ParsedElement): number {
+  const m = meshOf(e);
+  if (!m) return 0;
+  const P = m.positions, I = m.indices, [ox, oy, oz] = e.min;
+  let v = 0;
+  for (let k = 0; k + 2 < I.length; k += 3) {
+    const a = I[k] * 3, b = I[k + 1] * 3, c = I[k + 2] * 3;
+    const ax = P[a] - ox, ay = P[a + 1] - oy, az = P[a + 2] - oz;
+    const bx = P[b] - ox, by = P[b + 1] - oy, bz = P[b + 2] - oz;
+    const cx = P[c] - ox, cy = P[c + 1] - oy, cz = P[c + 2] - oz;
+    v += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  const box = Math.max(0, e.max[0] - e.min[0]) * Math.max(0, e.max[1] - e.min[1]) * Math.max(0, e.max[2] - e.min[2]);
+  const vol = Math.abs(v) / 6;
+  return Number.isFinite(vol) ? Math.min(vol, box) : 0;
+}
+
+/**
+ * Concrete pours of a cast-in-place frame, one per floor level: the slab (and beams) at that level
+ * together with the walls and columns standing up to it, plus a 기초 pour for footings and mat
+ * slabs. Volumes come from the element meshes, so the inspection plan (압축강도 시험 횟수,
+ * KCS 14 20 10 표 3.5-3) is sized from the model. Revit marks most RC walls LoadBearing=false, so
+ * walls are kept unless their type name says partition, masonry, dry wall, glass or finish.
+ */
+function pourFacts(p: ConstructionInputs, slabs: ParsedElement[]): PourFact[] {
+  const levels = [...p.storeys].sort((a, b) => a.elevation - b.elevation);
+  if (!levels.length) return [];
+  const near = (z: number, tol = 0.6) => {
+    let best: StoreyFact | undefined, d = Infinity;
+    for (const s of levels) { const x = Math.abs(s.elevation - z); if (x < d) { d = x; best = s; } }
+    return d <= tol ? best : undefined;
+  };
+  type Acc = { storey?: StoreyFact; z: number; top: number; slab: number; wall: number; column: number; beam: number; footing: number; th: number[] };
+  const acc = new Map<string, Acc>();
+  const get = (key: string, storey: StoreyFact | undefined, z: number) => {
+    let a = acc.get(key);
+    if (!a) acc.set(key, (a = { storey, z, top: -Infinity, slab: 0, wall: 0, column: 0, beam: 0, footing: 0, th: [] }));
+    return a;
+  };
+  const slabIds = new Set(slabs.map(e => e.id));
+  for (const e of p.elements) {
+    if (!meshOf(e)) continue;
+    const foot = isFoundation(e);
+    const kind = foot ? "footing" : slabIds.has(e.id) ? "slab" : e.kind === "wall" ? "wall" : e.kind === "column" ? "column" : e.kind === "beam" ? "beam" : null;
+    if (!kind) continue;
+    if (kind === "wall" && NOT_CONCRETE.test(`${e.objectType || ""} ${e.name}`)) continue;
+    const v = meshVolume(e);
+    if (v < 0.01) continue;
+    if (kind === "footing") { const a = get("기초", undefined, e.min[2]); a.footing += v; a.z = Math.min(a.z, e.min[2]); if (e.kind === "slab") { a.th.push(e.max[2] - e.min[2]); a.top = Math.max(a.top, e.max[2]); } continue; }
+    // Horizontal members belong to the level at their top; walls and columns to the slab they carry.
+    let s = near(e.max[2], kind === "slab" || kind === "beam" ? 0.4 : 0.6);
+    if (!s && (kind === "wall" || kind === "column")) s = [...levels].reverse().find(l => l.elevation <= e.min[2] + 0.05); // parapet on the roof slab
+    if (!s) continue;
+    const a = get(`L${s.id}`, s, s.elevation);
+    a[kind] += v;
+    if (kind === "slab") a.th.push(e.max[2] - e.min[2]);
+  }
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : undefined; };
+  const out: PourFact[] = [];
+  const keys = [...acc.keys()].sort((a, b) => (a === "기초" ? -1 : b === "기초" ? 1 : acc.get(a)!.z - acc.get(b)!.z));
+  // A mat (base slab) is the floor the first shores stand on; under isolated footings the lowest slab is on grade.
+  const mat = acc.get("기초")?.top;
+  let prevZ: number | undefined = mat !== undefined && Number.isFinite(mat) ? mat : undefined;
+  for (const k of keys) {
+    const a = acc.get(k)!;
+    const total = a.slab + a.wall + a.column + a.beam + a.footing;
+    if (total < 0.05) continue;
+    const th = median(a.th);
+    // Shores stand on the slab poured before; the lowest slab level (on grade or on the mat) needs none.
+    const shore = k !== "기초" && prevZ !== undefined && a.slab > 0 && a.z - prevZ > 1 ? a.z - prevZ - (th ?? 0.2) : undefined;
+    out.push({
+      key: k, storeyId: a.storey?.id, storey: a.storey?.name ?? "기초", z: r2(a.z),
+      slab: r2(a.slab), wall: r2(a.wall), column: r2(a.column), beam: r2(a.beam), footing: r2(a.footing), total: r2(total),
+      slabThickness: th !== undefined ? r2(th) : undefined, shoreHeight: shore !== undefined && shore > 0 ? r2(shore) : undefined,
+    });
+    if (k !== "기초" && a.slab > 0) prevZ = a.z;
+  }
+  return out;
 }
 
 /** Morphological close (dilate then erode, 3×3) — joins slabs that meet at a joint or a sliver gap. */
