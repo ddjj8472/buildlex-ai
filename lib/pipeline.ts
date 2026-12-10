@@ -108,6 +108,11 @@ export type AskInput = {
   strongOnly?: boolean;
   /** 도면·BIM 검토 화면의 채팅: 화면에 떠 있는 검토 결과 (lib/review/chat-context.ts). */
   review?: string;
+  /**
+   * 엔진 모드(MCP·사용자 AI용): AI를 한 번도 부르지 않고 근거 묶음(검색·연결 조문·법령 구조·조문 연혁·입법 취지·
+   * 해석례·법리 노트)까지만 만든다. 질의 분석은 규칙, 재순위는 하이브리드 순위 그대로. 답은 사용자의 AI가 쓴다.
+   */
+  engineOnly?: boolean;
   signal?: AbortSignal;
 };
 
@@ -190,7 +195,7 @@ async function stage<T>(emit: Emit, id: StageId, fn: () => Promise<T>, detail?: 
 
 async function analyze(input: AskInput): Promise<QueryAnalysis> {
   const base = ruleAnalysis(input.query, input.history, input.facts);
-  if (!hasLLM() || isMock()) return base;
+  if (!hasLLM() || isMock() || input.engineOnly) return base;
   const national = loadNational();
   const names = [...new Set(national.corpus.laws.map(l => l.lawName))];
   try {
@@ -313,7 +318,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
         // 절약 모드: 하이브리드 검색 순위를 그대로 쓰고(AI 재순위 호출 없음) 근거를 상위 5건 + 연결 2건으로 줄인다.
         // scripts/eval-rag.ts 기준 AI가 읽는 근거 분량 약 48% 감소, 정답 조문 포함률은 BM25 전체 설정과 같은 수준.
         ? { region: effRegion, cited, limit: 5, maxExpansions: 2 }
-        : { region: effRegion, cited, rerank: hasLLM() && !isMock() && elapsed() < 18000 ? llmReranker(input.signal, m => warnings.push(`AI 재순위 생략: ${m}`)) : undefined }),
+        : { region: effRegion, cited, rerank: hasLLM() && !isMock() && !input.engineOnly && elapsed() < 18000 ? llmReranker(input.signal, m => warnings.push(`AI 재순위 생략: ${m}`)) : undefined }),
       lawApiEnabled() && !needsReasoning(input.query) ? relevantInterpretations(a, input.holdout).catch(() => []) : Promise.resolve([]),
     ]);
     interpretations = interp;
@@ -396,6 +401,7 @@ async function runPipelineInner(input: AskInput, emit: Emit): Promise<void> {
   ];
   emit({ type: "evidence", evidence: evidence.map(e => toView(e, effRegion?.key)), interpretations, notes: shownNotes() });
   for (const w of warnings) emit({ type: "warning", message: w });
+  if (input.engineOnly) { emit({ type: "done", answer: "", llm: false }); return; }
 
   // 4. 법리 분석 — independent syllogistic analyses vote; ungrounded conditions are dropped (lib/reason.ts).
   //    Contested issues are then adjudicated by a stronger model, which may take up to JUDGE_BUDGET_MS more.

@@ -102,6 +102,15 @@ Revit에서 내보낸 **IFC 모델**을 브라우저에서 3D로 보고, 국내 
 - 코드: `lib/bim/*`(읽기·측정·법령 파싱·룰), `components/bim/*`(워커·뷰어·화면·BCF), API `app/api/bim/check`
 - 샘플: `public/bim/sample-a-compliant.ifc`(근생, 적합), `sample-b-violations.ifc`(공동주택, 위반 14건) — `python3 scripts/make-test-ifc.py`
 
+## MCP (Claude·Revit에서 도구로)
+
+`mcp/`는 웹과 같은 검토 엔진을 Claude 데스크톱 확장(`.mcpb`)으로 내놓습니다. 도구는 `review_ifc`, `construction_plan`, `ask_building_law`, `design_limits`, `list_regions`입니다.
+
+- IFC 측정은 사용자 컴퓨터에서, 판정·조문·AI는 이 서버에서 합니다.
+- 검토 결과에 위반 부재의 Revit ElementId가 들어 있어, Revit MCP(RevitCortex 등)로 그 부재를 바로 선택·수정할 수 있습니다.
+- 빌드: `cd mcp && npm install && npm run build`
+- 자세한 설명: [mcp/README.md](mcp/README.md)
+
 ## 실행
 
 ```bash
