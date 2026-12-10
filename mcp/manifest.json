@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "buildlex",
   "display_name": "BuildLex 건축 법규 검토",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "사용자의 AI(Claude 등)가 두뇌, BuildLex는 엔진: 웹 BuildLex와 같은 법규 근거 묶음·IFC 법규 검토·대지 한도·시공 점검계획을 도구로 씁니다. 기본 모드에서 BuildLex 서버는 AI를 쓰지 않습니다.",
   "long_description": "법규 질문은 search_law가 웹 답변과 같은 근거 묶음(검색·연결 조문·법령 구조·조문 연혁·해석례·법리 노트)과 작성 방법을 돌려주고, 답은 사용자의 AI가 씁니다. IFC 측정(web-ifc)은 이 컴퓨터에서, 판정·조문·조례는 BuildLex 서버에서 합니다. 검토 결과에 위반 부재의 Revit ElementId(IFC Tag)가 들어 있어 Revit MCP(RevitCortex 등)로 그 부재를 바로 선택·수정할 수 있습니다.",
   "author": {
@@ -34,12 +34,16 @@
       "description": "조문 전문과 인용 관계"
     },
     {
+      "name": "generate_design",
+      "description": "자동설계 — 법규 안의 매스 대안 생성·검토·수정, IFC·DXF·보고서 저장(Revit 링크)"
+    },
+    {
       "name": "review_ifc",
-      "description": "IFC 법규 검토(규칙별 판정·근거 조문·위반 부재 Revit ElementId)"
+      "description": "IFC 법규 검토(규칙별 판정·근거 조문·위반 부재 Revit ElementId·보완요구서)"
     },
     {
       "name": "construction_plan",
-      "description": "모델 기반 시공 점검계획(KCS·산업안전보건기준 근거)"
+      "description": "모델 기반 시공 점검계획과 현장 기록 판정(KCS·산업안전보건기준 근거)"
     },
     {
       "name": "design_limits",

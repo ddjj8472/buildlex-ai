@@ -26,14 +26,29 @@
 
 | 도구 | 하는 일 | 서버 경로 |
 |---|---|---|
-| `review_ifc` | IFC 파일 법규 검토 — 규칙별 판정, 법정 기준, 근거 조문, 위반 부재(revit_id·ifc_guid) | `/api/bim/check` |
-| `construction_plan` | 모델 물량으로 시공 점검계획(KCS·산업안전보건기준 근거) | `/api/bim/construction` |
+| `review_ifc` | IFC 파일 법규 검토 — 규칙별 판정, 법정 기준, 근거 조문, 위반 부재(revit_id·ifc_guid), 보완요구서(report) | `/api/bim/check` |
+| `generate_design` | 자동설계: 대지·요구사항(또는 AI가 고른 개념) → 법규 안의 매스 대안 → BIM 규칙 검토·수정 → IFC·DXF·보고서 저장(Revit 링크) | `/api/design/limits`, `/api/bim/check` (생성은 로컬) |
+| `construction_plan` | 모델 물량으로 시공 점검계획 + 현장 기록(records) 판정(KCS·산업안전보건기준 근거) | `/api/bim/construction` |
 | `search_law` | 법규 근거 묶음 + 작성 방법(서버 AI 없음) — 답은 사용자 AI가 작성 | `/api/engine/evidence` |
 | `get_article` | 조문 전문·시행일·인용 관계 | `/api/article` |
 | `buildlex_answer` (설정에서 켤 때만) | 서버 AI 파이프라인으로 답까지 | `/api/ask` |
 | `design_limits` | 대지 법규 한도(건폐율·용적률 조례, 정북 일조, 공지, 조경, 주차) | `/api/design/limits` |
 | `list_regions` | 조례 지역 키 찾기 | `/api/regions` |
 | `server_status` | 서버 연결·인증 확인 | `/api/regions` |
+
+## 웹과의 범위 차이
+
+MCP는 Revit 옆에서 대화로 쓰기에 맞는 기능만 담았습니다. 화면이 꼭 필요한 기능은 웹에 있습니다.
+
+| 기능 | MCP | 웹 |
+|---|---|---|
+| IFC 법규 검토·근거 조문·보완요구서 | ✅ (위반 부재 Revit ID) | ✅ (3D 뷰어) |
+| 법규 질문 | ✅ 근거 묶음 → 사용자 AI가 답 | ✅ 서버 AI 답 |
+| 대지 법규 한도 | ✅ | ✅ |
+| 자동설계 | ✅ 대안·검토·파일 저장 | ✅ 3D·사업성 슬라이더·직접 편집 |
+| 시공 점검계획·기록 판정 | ✅ | ✅ 표 입력 |
+| 2D 도면 검토 | ✗ (서버 AI 이미지 분석이 필요) | ✅ |
+| 3D 뷰어·일조 그림자·사업성 조절 | ✗ (Revit이 3D 화면) | ✅ |
 
 ## 프롬프트
 
